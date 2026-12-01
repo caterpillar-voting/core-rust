@@ -27,8 +27,9 @@ pub fn random_permutation<R: RngCore + CryptoRng>(n: usize, rng: &mut R) -> Vec<
     pi
 }
 
-pub type EGCiphertext<G: Group> = Vec<G::Point>;
-pub type EGPubKey<G: Group> = Vec<G::Point>;
+// FIXME: where does this belong ?
+pub type EGCiphertext<G> = Vec<<G as Group>::Point>;
+pub type EGPubKey<G> = Vec<<G as Group>::Point>;
 
 // Returns
 // - new ciphertexts
@@ -44,13 +45,13 @@ pub fn shuffle<G: Group, R: RngCore + CryptoRng>(input_ciphertexts: &Vec<EGCiphe
 pub fn shuffle_with_perm<G: Group, R: RngCore + CryptoRng>(input_ciphertexts: &Vec<EGCiphertext<G>>, pi: &Vec<usize>, pk: &EGPubKey<G>, rng: &mut R) -> (Vec<EGCiphertext<G>>, Vec<G::Scalar>) {
     let n = input_ciphertexts.len();
     assert_eq!(n, pi.len());
-    let EG = ElGamal::<G>::new(input_ciphertexts[0].len() - 1);
+    let eg = ElGamal::<G>::new(input_ciphertexts[0].len() - 1);
     let mut res = vec![EGCiphertext::<G>::default(); n];
     let mut r = vec![G::Scalar::from(0); n];
     for i in 0..n {
         let j = pi[i];
         r[i] = G::scalar_random(rng);
-        res[i] = EG.reencrypt(pk, &r[i], &input_ciphertexts[j]);
+        res[i] = eg.reencrypt(pk, &r[i], &input_ciphertexts[j]);
     }
     (res, r)
 }
@@ -92,7 +93,10 @@ fn mul_ciphertext<G: Group>(x: &EGCiphertext<G>, y: &G::Scalar) -> EGCiphertext<
     x.iter().map(|x| *x * y).collect::<Vec<_>>()
 }
 
-pub type ProofShuffleKnownContent<G: Group> = ((G::Point, G::Point, G::Point), (Vec<G::Scalar>, G::Scalar, Vec<G::Scalar>, G::Scalar));
+pub type ProofShuffleKnownContent<G> = (
+    (<G as Group>::Point, <G as Group>::Point, <G as Group>::Point),
+    (Vec<<G as Group>::Scalar>, <G as Group>::Scalar, Vec<<G as Group>::Scalar>, <G as Group>::Scalar),
+);
 
 pub fn gen_shuffle_proof_known_content<G: Group, R: RngCore + CryptoRng>(
     c: &G::Point,
@@ -205,7 +209,11 @@ pub fn verify_shuffle_proof_known_content<G: Group>(c: &G::Point, m: &Vec<G::Sca
     check
 }
 
-pub type ProofShuffle<G: Group> = ((G::Point, G::Point, EGCiphertext<G>), (Vec<G::Scalar>, G::Scalar), ProofShuffleKnownContent<G>);
+pub type ProofShuffle<G> = (
+    (<G as Group>::Point, <G as Group>::Point, EGCiphertext<G>),
+    (Vec<<G as Group>::Scalar>, <G as Group>::Scalar),
+    ProofShuffleKnownContent<G>,
+);
 
 pub fn gen_shuffle_proof<G: Group, R: RngCore + CryptoRng>(
     input_ciphertexts: &Vec<EGCiphertext<G>>,
@@ -222,12 +230,12 @@ pub fn gen_shuffle_proof<G: Group, R: RngCore + CryptoRng>(
     assert_eq!(n, output_ciphertexts.len());
     assert_eq!(n, pi.len());
     assert_eq!(n, randomness.len());
-    let EG = ElGamal::<G>::new(input_ciphertexts[0].len() - 1);
+    let eg = ElGamal::<G>::new(input_ciphertexts[0].len() - 1);
     let pedersen = Pedersen::<G>::new_with_generators(gens.to_vec());
     for i in 0..n {
         debug_assert!({
             let id = vec![G::identity(); pk.len()];
-            let c = EG.encrypt(pk, &randomness[i], &id);
+            let c = eg.encrypt(pk, &randomness[i], &id);
             let mut check = true;
             for j in 0..c.len() {
                 check = check && c[j] + &input_ciphertexts[pi[i]][j] == output_ciphertexts[i][j];
@@ -251,7 +259,7 @@ pub fn gen_shuffle_proof<G: Group, R: RngCore + CryptoRng>(
         cap_ed = add_ciphertexts::<G>(&cap_ed, &tmp);
     }
     let cap_rd = G::scalar_random(rng);
-    let cap_ed = EG.reencrypt(&pk, &cap_rd, &cap_ed);
+    let cap_ed = eg.reencrypt(&pk, &cap_rd, &cap_ed);
     // Get challenge ti from verifier
     append_group_elt::<G>(&mut buf, &c);
     append_group_elt::<G>(&mut buf, &cd);
@@ -298,7 +306,7 @@ pub fn verify_shuffle_proof<G: Group>(
     proof: &ProofShuffle<G>,
 ) -> bool {
     let pedersen = Pedersen::<G>::new_with_generators(gens.to_vec());
-    let EG = ElGamal::<G>::new(input_ciphertexts[0].len() - 1);
+    let eg = ElGamal::<G>::new(input_ciphertexts[0].len() - 1);
     let n = input_ciphertexts.len();
     assert_eq!(n, output_ciphertexts.len());
     let ((c, cd, cap_ed), (f, cap_z), proof_shuffle_known_content) = proof;
@@ -337,13 +345,13 @@ pub fn verify_shuffle_proof<G: Group>(
         let tmp = mul_ciphertext::<G>(&input_ciphertexts[i], &(G::Scalar::from(0) - &t[i]));
         acc = add_ciphertexts::<G>(&acc, &tmp);
     }
-    acc == EG.encrypt(pk, &cap_z, &vec![G::identity(); pk.len()])
+    acc == eg.encrypt(pk, &cap_z, &vec![G::identity(); pk.len()])
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::foundation::group::Group;
     use crate::foundation::group::ristretto::RistrettoGroup;
-    use crate::foundation::group::{ByteNormalize, Group};
     use crate::protocols::groth05::EGCiphertext;
     use crate::protocols::groth05::ElGamal;
     use crate::protocols::groth05::random_permutation;
@@ -371,19 +379,19 @@ mod tests {
         let k = 2;
         let n = 10;
         let mut rng = thread_rng();
-        let EG = ElGamal::<G>::new(k);
-        let (sk, pk) = EG.keygen(&mut rng);
+        let eg = ElGamal::<G>::new(k);
+        let (sk, pk) = eg.keygen(&mut rng);
         let plaintexts: Vec<_> = (0..n).map(|_| (0..k).map(|_| G::point_random(&mut rng)).collect::<Vec<_>>()).collect();
         let input_ciphertexts: Vec<EGCiphertext<G>> = plaintexts
             .iter()
             .map(|plaintext| {
                 let r = G::scalar_random(&mut rng);
-                let c = EG.encrypt(&pk, &r, &plaintext);
+                let c = eg.encrypt(&pk, &r, &plaintext);
                 c
             })
             .collect();
         let (output_ciphertexts, _randomness, pi) = shuffle::<G, ThreadRng>(&input_ciphertexts, &pk, &mut rng);
-        let out_plaintexts: Vec<Vec<<RistrettoGroup as Group>::Point>> = output_ciphertexts.iter().map(|c| EG.decrypt(&sk, &c)).collect();
+        let out_plaintexts: Vec<Vec<<RistrettoGroup as Group>::Point>> = output_ciphertexts.iter().map(|c| eg.decrypt(&sk, &c)).collect();
         for i in 0..n {
             assert_eq!(plaintexts[pi[i]], out_plaintexts[i]);
         }
@@ -391,11 +399,11 @@ mod tests {
 
     #[test]
     fn test_prove_verify_shuffle() {
-        let k = 1;
+        let k = 2;
         let n = 10;
         let mut rng = thread_rng();
-        let EG = ElGamal::<G>::new(k);
-        let (sk, pk) = EG.keygen(&mut rng);
+        let eg = ElGamal::<G>::new(k);
+        let (_sk, pk) = eg.keygen(&mut rng);
         let ctx = "Test Groth05 shuffle proof".as_bytes().to_vec();
         let gens = G::independent_generators(n, &ctx);
         let plaintexts: Vec<_> = (0..n).map(|_| (0..k).map(|_| G::point_random(&mut rng)).collect::<Vec<_>>()).collect();
@@ -403,7 +411,7 @@ mod tests {
             .iter()
             .map(|plaintext| {
                 let r = G::scalar_random(&mut rng);
-                let c = EG.encrypt(&pk, &r, &plaintext);
+                let c = eg.encrypt(&pk, &r, &plaintext);
                 c
             })
             .collect();
