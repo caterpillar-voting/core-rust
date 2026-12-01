@@ -152,12 +152,10 @@ fn gen_shuffle_proof_known_content<G: Group, R: RngCore + CryptoRng>(
     let a = a; // finished construction of a
     let rd = G::scalar_random(rng);
     let cd = pedersen.commit(&rd, &d);
-    let mut minus_delta_d = (0..n - 1).map(|i| G::Scalar::from(0u64) - &(delta[i] * &d[i + 1])).collect::<Vec<_>>();
-    minus_delta_d.push(G::Scalar::from(0u64)); // we put a zero at the end, to get a vector of length n, in order to please the precomputation FIXME: not needed!
+    let minus_delta_d = (0..n - 1).map(|i| G::Scalar::from(0u64) - &(delta[i] * &d[i + 1])).collect::<Vec<_>>();
     let r_delta = G::scalar_random(rng);
     let c_delta = pedersen.commit(&r_delta, &minus_delta_d);
-    let mut formula_for_a = (0..n - 1).map(|i| delta[i + 1] - &((m[pi[i + 1]] - &x) * &delta[i]) - &(a[i] * &d[i + 1])).collect::<Vec<_>>();
-    formula_for_a.push(G::Scalar::from(0u64));
+    let formula_for_a = (0..n - 1).map(|i| delta[i + 1] - &((m[pi[i + 1]] - &x) * &delta[i]) - &(a[i] * &d[i + 1])).collect::<Vec<_>>();
     let ra = G::scalar_random(rng);
     let ca = pedersen.commit(&ra, &formula_for_a);
     // Compute second challenge e from verifier
@@ -237,6 +235,7 @@ pub fn gen_shuffle_proof<G: Group, R: RngCore + CryptoRng>(
 ) -> ProofShuffle<G> {
     // Sanity checks
     let n = input_ciphertexts.len();
+    assert!(gens.len() >= n);
     assert_eq!(n, output_ciphertexts.len());
     assert_eq!(n, pi.len());
     assert_eq!(n, randomness.len());
@@ -318,6 +317,7 @@ pub fn verify_shuffle_proof<G: Group>(
     let pedersen = Pedersen::<G>::new_with_generators(gens.to_vec());
     let eg = ElGamal::<G>::new(input_ciphertexts[0].len() - 1);
     let n = input_ciphertexts.len();
+    assert!(gens.len() >= n);
     assert_eq!(n, output_ciphertexts.len());
     let ((c, cd, cap_ed), (f, cap_z), proof_shuffle_known_content) = proof;
     // Recompute the challenges ti and lambda from the verifier
