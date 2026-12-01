@@ -138,7 +138,7 @@ pub fn gen_shuffle_proof_known_content<G: Group, R: RngCore + CryptoRng>(
     minus_delta_d.push(G::Scalar::from(0u64)); // we put a zero at the end, to get a vector of length n, in order to please the precomputation FIXME: not needed!
     let r_delta = G::scalar_random(rng);
     let c_delta = pedersen.commit(&r_delta, &minus_delta_d);
-    let mut formula_for_a = (0..n - 1).map(|i| delta[i + 1] - &((m[pi[i + 1]] - &x) * &delta[i] - &(a[i] * &d[i + 1]))).collect::<Vec<_>>();
+    let mut formula_for_a = (0..n - 1).map(|i| delta[i + 1] - &((m[pi[i + 1]] - &x) * &delta[i]) - &(a[i] * &d[i + 1])).collect::<Vec<_>>();
     formula_for_a.push(G::Scalar::from(0u64));
     let ra = G::scalar_random(rng);
     let ca = pedersen.commit(&ra, &formula_for_a);
@@ -151,7 +151,7 @@ pub fn gen_shuffle_proof_known_content<G: Group, R: RngCore + CryptoRng>(
     let f = (0..n).map(|i| e * &m[pi[i]] + &d[i]).collect();
     let z = e * r + &rd;
     let f_delta = (0..n - 1)
-        .map(|i| e * &(delta[i + 1] - &((m[pi[i + 1]] - &x) * &delta[i] - &(a[i] * &d[i + 1]))) - &(delta[i] * &d[i + 1]))
+        .map(|i| e * &(delta[i + 1] - &((m[pi[i + 1]] - &x) * &delta[i]) - &(a[i] * &d[i + 1])) - &(delta[i] * &d[i + 1]))
         .collect::<Vec<_>>();
     let z_delta = e * &ra + &r_delta;
     ((cd, c_delta, ca), (f, z, f_delta, z_delta))
@@ -188,6 +188,7 @@ pub fn verify_shuffle_proof_known_content<G: Group>(c: &G::Point, m: &Vec<G::Sca
     }
     let mut cap_f = vec![f[0] - &(e * &x)];
     let inv_e = G::scalar_inverse(&e).unwrap();
+    debug_assert!(inv_e * &e == G::Scalar::from(1u64));
     for i in 1..n {
         let tmp = cap_f[i - 1] * &(f[i] - &(e * &x)) + &f_delta[i - 1];
         cap_f.push(tmp * &inv_e);
@@ -347,6 +348,7 @@ mod tests {
     use crate::protocols::groth05::ElGamal;
     use crate::protocols::groth05::random_permutation;
     use crate::protocols::groth05::shuffle;
+    use crate::protocols::groth05::{gen_shuffle_proof, verify_shuffle_proof};
     use rand::rngs::ThreadRng;
     use rand::thread_rng;
 
@@ -366,7 +368,7 @@ mod tests {
 
     #[test]
     fn test_shuffle() {
-        let k = 1;
+        let k = 2;
         let n = 10;
         let mut rng = thread_rng();
         let EG = ElGamal::<G>::new(k);
@@ -386,26 +388,27 @@ mod tests {
             assert_eq!(plaintexts[pi[i]], out_plaintexts[i]);
         }
     }
-    /*
+
     #[test]
     fn test_prove_verify_shuffle() {
-        let mut rng = thread_rng();
-        let (pk, _sk) = keygen(&mut rng);
+        let k = 1;
         let n = 10;
+        let mut rng = thread_rng();
+        let EG = ElGamal::<G>::new(k);
+        let (sk, pk) = EG.keygen(&mut rng);
         let ctx = "Test Groth05 shuffle proof".as_bytes().to_vec();
-        let gens = get_indep_generators(n, &ctx);
-        let prec_gens = precomp_commit(&gens);
-        let plaintexts: Vec<GroupElt> = (0..n).map(|_| GroupElt::random(&mut rng)).collect();
-        let input_ciphertexts: Vec<Ciphertext> = plaintexts
+        let gens = G::independent_generators(n, &ctx);
+        let plaintexts: Vec<_> = (0..n).map(|_| (0..k).map(|_| G::point_random(&mut rng)).collect::<Vec<_>>()).collect();
+        let input_ciphertexts: Vec<EGCiphertext<G>> = plaintexts
             .iter()
-            .map(|&plaintext| {
-                let (c, _r) = crate::elgamal::encrypt(&pk, &plaintext, &mut rng);
+            .map(|plaintext| {
+                let r = G::scalar_random(&mut rng);
+                let c = EG.encrypt(&pk, &r, &plaintext);
                 c
             })
             .collect();
-        let (output_ciphertexts, randomness, pi) = shuffle(&input_ciphertexts, &pk, &mut rng);
-        let proof = gen_shuffle_proof(&input_ciphertexts, &output_ciphertexts, &pk, &prec_gens, &pi, &randomness, &ctx, &mut rng);
-        assert!(verify_shuffle_proof(&input_ciphertexts, &output_ciphertexts, &pk, &prec_gens, &ctx, &proof));
+        let (output_ciphertexts, randomness, pi) = shuffle::<G, ThreadRng>(&input_ciphertexts, &pk, &mut rng);
+        let proof = gen_shuffle_proof::<G, ThreadRng>(&input_ciphertexts, &output_ciphertexts, &pk, &gens, &pi, &randomness, &ctx, &mut rng);
+        assert!(verify_shuffle_proof::<G>(&input_ciphertexts, &output_ciphertexts, &pk, &gens, &ctx, &proof));
     }
-    */
 }
