@@ -1,5 +1,17 @@
+/* Verifiable mixnet based on "A Verifiable Secret Shuffle of Homomorphic Encryptions" by Groth.
+  See https://eprint.iacr.org/2005/246 .
+  Three main functions :
+  - shuffle
+  - gen_shuffle_proof
+  - verify_shuffle_proof
+  Internally, it uses a shuffle of known content. This is not exported.
+
+  It works with ElGamal encryption, in the "multi-recipient" setting.
+*/
+
 use crate::foundation::group::{ByteNormalize, Group};
 use crate::primitives::commitment::pedersen::Pedersen;
+use crate::primitives::encryption::PublicKey;
 use crate::primitives::encryption::el_gamal::ElGamal;
 use rand_core::{CryptoRng, RngCore};
 use sha3::Shake128;
@@ -7,7 +19,8 @@ use sha3::digest::ExtendableOutput;
 use sha3::digest::Update;
 use std::io::Read;
 
-pub fn random_integer<R: RngCore + CryptoRng>(n: usize, rng: &mut R) -> usize {
+// Picking a uniform random permutation, Knuth's algorithm.
+fn random_integer<R: RngCore + CryptoRng>(n: usize, rng: &mut R) -> usize {
     let pow2 = n.next_power_of_two();
     loop {
         let x = rng.next_u64() as usize;
@@ -17,8 +30,7 @@ pub fn random_integer<R: RngCore + CryptoRng>(n: usize, rng: &mut R) -> usize {
         }
     }
 }
-
-pub fn random_permutation<R: RngCore + CryptoRng>(n: usize, rng: &mut R) -> Vec<usize> {
+fn random_permutation<R: RngCore + CryptoRng>(n: usize, rng: &mut R) -> Vec<usize> {
     let mut pi = (0..n).collect::<Vec<_>>();
     for i in 0..n {
         let offset = random_integer(n - i, rng);
@@ -29,20 +41,19 @@ pub fn random_permutation<R: RngCore + CryptoRng>(n: usize, rng: &mut R) -> Vec<
 
 // FIXME: where does this belong ?
 pub type EGCiphertext<G> = Vec<<G as Group>::Point>;
-pub type EGPubKey<G> = Vec<<G as Group>::Point>;
 
 // Returns
 // - new ciphertexts
 // - the permutation that has been used
 // - the randomness that has been used
-pub fn shuffle<G: Group, R: RngCore + CryptoRng>(input_ciphertexts: &Vec<EGCiphertext<G>>, pk: &EGPubKey<G>, rng: &mut R) -> (Vec<EGCiphertext<G>>, Vec<G::Scalar>, Vec<usize>) {
+pub fn shuffle<G: Group, R: RngCore + CryptoRng>(input_ciphertexts: &Vec<EGCiphertext<G>>, pk: &PublicKey<G>, rng: &mut R) -> (Vec<EGCiphertext<G>>, Vec<G::Scalar>, Vec<usize>) {
     let n = input_ciphertexts.len();
     let pi = random_permutation(n, rng);
     let (res, r) = shuffle_with_perm::<G, R>(&input_ciphertexts, &pi, pk, rng);
     (res, r, pi)
 }
 
-pub fn shuffle_with_perm<G: Group, R: RngCore + CryptoRng>(input_ciphertexts: &Vec<EGCiphertext<G>>, pi: &Vec<usize>, pk: &EGPubKey<G>, rng: &mut R) -> (Vec<EGCiphertext<G>>, Vec<G::Scalar>) {
+fn shuffle_with_perm<G: Group, R: RngCore + CryptoRng>(input_ciphertexts: &Vec<EGCiphertext<G>>, pi: &Vec<usize>, pk: &PublicKey<G>, rng: &mut R) -> (Vec<EGCiphertext<G>>, Vec<G::Scalar>) {
     let n = input_ciphertexts.len();
     assert_eq!(n, pi.len());
     let eg = ElGamal::<G>::new(input_ciphertexts[0].len() - 1);
@@ -56,6 +67,7 @@ pub fn shuffle_with_perm<G: Group, R: RngCore + CryptoRng>(input_ciphertexts: &V
     (res, r)
 }
 
+// Serialization of data for Fiat-Shamir
 fn append_group_elt<G: Group>(buf: &mut Vec<u8>, x: &G::Point) {
     buf.push(b'|');
     buf.append(&mut x.normalize());
@@ -69,7 +81,7 @@ fn append_scalar<G: Group>(buf: &mut Vec<u8>, x: &G::Scalar) {
     buf.push(b'|');
     buf.append(&mut x.normalize());
 }
-fn prepare_buffer<G: Group>(buf: &mut Vec<u8>, ctx: &Vec<u8>, input_ciphertexts: &Vec<EGCiphertext<G>>, output_ciphertexts: &Vec<EGCiphertext<G>>, pk: &EGPubKey<G>) {
+fn prepare_buffer<G: Group>(buf: &mut Vec<u8>, ctx: &Vec<u8>, input_ciphertexts: &Vec<EGCiphertext<G>>, output_ciphertexts: &Vec<EGCiphertext<G>>, pk: &PublicKey<G>) {
     let n = input_ciphertexts.len();
     assert_eq!(n, output_ciphertexts.len());
     buf.append(&mut ctx.clone());
@@ -85,6 +97,7 @@ fn prepare_buffer<G: Group>(buf: &mut Vec<u8>, ctx: &Vec<u8>, input_ciphertexts:
     }
 }
 
+// Basic homomorphic operations on ciphertexts
 fn add_ciphertexts<G: Group>(x: &EGCiphertext<G>, y: &EGCiphertext<G>) -> EGCiphertext<G> {
     x.iter().zip(y.iter()).map(|(x, y)| *x + y).collect::<Vec<_>>()
 }
@@ -93,12 +106,13 @@ fn mul_ciphertext<G: Group>(x: &EGCiphertext<G>, y: &G::Scalar) -> EGCiphertext<
     x.iter().map(|x| *x * y).collect::<Vec<_>>()
 }
 
+// Internal functions: shuffle of known content
 pub type ProofShuffleKnownContent<G> = (
     (<G as Group>::Point, <G as Group>::Point, <G as Group>::Point),
     (Vec<<G as Group>::Scalar>, <G as Group>::Scalar, Vec<<G as Group>::Scalar>, <G as Group>::Scalar),
 );
 
-pub fn gen_shuffle_proof_known_content<G: Group, R: RngCore + CryptoRng>(
+fn gen_shuffle_proof_known_content<G: Group, R: RngCore + CryptoRng>(
     c: &G::Point,
     m: &Vec<G::Scalar>,
     pi: &Vec<usize>,
@@ -160,7 +174,7 @@ pub fn gen_shuffle_proof_known_content<G: Group, R: RngCore + CryptoRng>(
     let z_delta = e * &ra + &r_delta;
     ((cd, c_delta, ca), (f, z, f_delta, z_delta))
 }
-pub fn verify_shuffle_proof_known_content<G: Group>(c: &G::Point, m: &Vec<G::Scalar>, gens: &Vec<G::Point>, ctx: &Vec<u8>, proof: &ProofShuffleKnownContent<G>) -> bool {
+fn verify_shuffle_proof_known_content<G: Group>(c: &G::Point, m: &Vec<G::Scalar>, gens: &Vec<G::Point>, ctx: &Vec<u8>, proof: &ProofShuffleKnownContent<G>) -> bool {
     let pedersen = Pedersen::<G>::new_with_generators(gens.to_vec());
     let n = m.len();
     // Recompute challenges x and e from the verifier
@@ -179,7 +193,6 @@ pub fn verify_shuffle_proof_known_content<G: Group>(c: &G::Point, m: &Vec<G::Sca
     let com = pedersen.commit(&z, &f);
     let check = *c * &e + &cd == com;
     if !check {
-        println!("Failed to verify shuffle proof, first condition.");
         return false;
     }
     let mut ff_delta = f_delta.clone();
@@ -187,7 +200,6 @@ pub fn verify_shuffle_proof_known_content<G: Group>(c: &G::Point, m: &Vec<G::Sca
     let com = pedersen.commit(&z_delta, &ff_delta);
     let check = *ca * &e + &c_delta == com;
     if !check {
-        println!("Failed to verify shuffle proof, second condition.");
         return false;
     }
     let mut cap_f = vec![f[0] - &(e * &x)];
@@ -203,12 +215,10 @@ pub fn verify_shuffle_proof_known_content<G: Group>(c: &G::Point, m: &Vec<G::Sca
         acc = acc * &(m[i] - &x);
     }
     let check = acc == cap_f[n - 1];
-    if !check {
-        println!("Failed to verify shuffle proof, second condition.");
-    }
     check
 }
 
+// Shuffle proof for a list of ciphertexts.
 pub type ProofShuffle<G> = (
     (<G as Group>::Point, <G as Group>::Point, EGCiphertext<G>),
     (Vec<<G as Group>::Scalar>, <G as Group>::Scalar),
@@ -218,7 +228,7 @@ pub type ProofShuffle<G> = (
 pub fn gen_shuffle_proof<G: Group, R: RngCore + CryptoRng>(
     input_ciphertexts: &Vec<EGCiphertext<G>>,
     output_ciphertexts: &Vec<EGCiphertext<G>>,
-    pk: &EGPubKey<G>,
+    pk: &PublicKey<G>,
     gens: &Vec<G::Point>,
     pi: &Vec<usize>,
     randomness: &Vec<G::Scalar>,
@@ -269,7 +279,7 @@ pub fn gen_shuffle_proof<G: Group, R: RngCore + CryptoRng>(
     hasher.update(buf.as_slice());
     let mut reader = hasher.finalize_xof();
     for _i in 0..n {
-        let mut tmp = [0u8; 64]; // FIXME: this is not a good way to do it, here
+        let mut tmp = [0u8; 64]; // FIXME: this is not a good way to do it, here. Perhaps, we should share the code with indep. generators.
         reader.read_exact(&mut tmp).unwrap();
         let ti = G::hash_to_scalar(&tmp);
         t.push(ti);
@@ -300,7 +310,7 @@ pub fn gen_shuffle_proof<G: Group, R: RngCore + CryptoRng>(
 pub fn verify_shuffle_proof<G: Group>(
     input_ciphertexts: &Vec<EGCiphertext<G>>,
     output_ciphertexts: &Vec<EGCiphertext<G>>,
-    pk: &EGPubKey<G>,
+    pk: &PublicKey<G>,
     gens: &Vec<G::Point>,
     ctx: &Vec<u8>,
     proof: &ProofShuffle<G>,
