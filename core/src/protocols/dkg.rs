@@ -36,8 +36,8 @@ pub struct DKGMessageStep1<G: Group> {
     zkps: Vec<(G::Scalar, G::Scalar)>, // zkp that one knows the constant coefficient of the polynomials. len(zkps) = l
 }
 // This type serves for messages for a participant at the end of step 2, and for messages entering step 3.
-// For the outgoing message, the f_is are the evaluations of the polynomials at the value k+1, where k is the recipient number seen as a G::Scalar. len(f_is) = n, len(f_is[i]) = l.
-// For the ingoing message, the i-th entry of f_is comes from trustee i and contains the evaluations of the polynomials at the value k+1, where k is "self", i.e. the trustee that is currently running step 3.
+// For the outgoing message, the f_is are the evaluations of the polynomials at the value k+1, where k is the recipient number seen as a G::Scalar. len(f_is) = l.
+// For the ingoing message, the i-th entry of f_is contains the evaluation of the i-th polynomial at the value k+1, where k is "self", i.e. the trustee that is currently running step 3.
 #[derive(Clone)]
 pub struct DKGMessageStep2<G: Group> {
     f_is: Vec<G::Scalar>,
