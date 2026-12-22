@@ -188,10 +188,10 @@ impl<G: Group> DKGProtocol<G> {
                 let mut val2 = G::identity();
                 let mut ii = G::Scalar::from(1u64);
 
-                let pi_is_i = &message1.payload.phi_is[i];
-                assert_eq!(pi_is_i.len(), t);
+                let phi_is_i = &message1.payload.phi_is[i];
+                assert_eq!(phi_is_i.len(), t);
                 for j in 0..t {
-                    val2 = val2 + &(pi_is_i[j] * &ii);
+                    val2 = val2 + &(phi_is_i[j] * &ii);
                     ii = ii * &G::Scalar::from((self.trustee_index + 1) as u64);
                 }
                 assert_eq!(val, val2);
