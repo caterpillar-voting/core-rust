@@ -1,6 +1,6 @@
 // ZKP of correct exponentiation.
-// Public data is X, h, hx.
-// Secret data is x such that X = g^x and hx = g^x.
+// Public data is cap_x, h, hx.
+// Secret data is x such that cap_x = g^x and hx = h^x.
 
 use crate::foundation::group::Group;
 use crate::primitives::zkp::get_challenge::{GetChallenge, get_challenge_default};
