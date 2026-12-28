@@ -82,7 +82,6 @@ fn lagrange_coeff<G: Group>(abscissae: &[G::Scalar]) -> Vec<G::Scalar> {
                 denom = denom * &(abscissae[j] - &abscissae[i]);
                 num = num * &abscissae[j];
             }
-            assert!(denom != G::Scalar::from(0u64));
             denom = G::scalar_inverse(&denom).unwrap();
             num * &denom
         })
