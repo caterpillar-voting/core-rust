@@ -69,12 +69,12 @@ fn pol_eval<G: Group>(pol: &[G::Scalar], x: &G::Scalar) -> G::Scalar {
 }
 
 impl<G: Group> DKGProtocol<G> {
-    pub fn new(trustees_count: usize, trustee_threshold: usize, ctx: &[u8], trustee_index: usize) -> Self {
+    pub fn new(trustees_count: usize, trustee_threshold: usize, length: usize, ctx: &[u8], trustee_index: usize) -> Self {
         let ctx = ctx.to_vec();
-        // possibly check that trustee_threshold < trustees_count to nudge safe usage?
+        assert!(trustee_threshold < trustees_count);
         Self {
             pub_data: DKGPubData {
-                l: 1,
+                l: length,
                 n: trustees_count,
                 t: trustee_threshold,
                 ctx,
