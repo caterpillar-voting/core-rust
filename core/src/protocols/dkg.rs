@@ -181,7 +181,8 @@ impl<G: Group> DKGProtocol<G> {
             assert_eq!(message1.payload.phi_is.len(), l);
             assert_eq!(message1.payload.zkps.len(), l);
 
-            let message2 = &messages2[k];
+            let k_index = if k > self.trustee_index { k - 1 } else { k };
+            let message2 = &messages2[k_index];
             assert_eq!(message2.sender, k);
             assert_eq!(message2.payload.f_is.len(), l);
             assert_eq!(message2.receiver[0], self.trustee_index);
@@ -209,7 +210,8 @@ impl<G: Group> DKGProtocol<G> {
                     if k == self.trustee_index {
                         ski = ski + &pol_eval::<G>(&*state1.0.a_is[i], &G::Scalar::from((k + 1) as u64));
                     } else {
-                        let message2 = &messages2[k];
+                        let k_index = if k > self.trustee_index { k - 1 } else { k };
+                        let message2 = &messages2[k_index];
                         assert_eq!(message2.sender, k);
                         assert_eq!(message2.receiver[0], self.trustee_index);
                         ski = ski + &message2.payload.f_is[i];
@@ -297,7 +299,7 @@ mod tests {
             collected_messages_step2.push(messages_for_trustee);
         }
 
-        // All trustess run step 3
+        // All trustees run step 3
         let mut result = vec![];
         for i in 0..trustee_count {
             let resi = dkgs[i].step_3(&states_step1[i], &messages_step1, &collected_messages_step2[i]);
