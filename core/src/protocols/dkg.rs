@@ -112,6 +112,7 @@ impl<G: Group> DKGProtocol<G> {
     }
 
     // Check the zkps of others, compute evaluations of our secret polynomials at other trustees' points.
+    // Assumes messages1 and messages2 to be ordered, i.e., messages1[k].sender == k
     pub fn step_2(&self, state1: &SecretState<DKGStateStep1<G>>, messages1: &Vec<BroadcastMessage<DKGMessageStep1<G>>>) -> Vec<Message<DKGMessageStep2<G>>> {
         let l = self.pub_data.l;
         let n = self.pub_data.n;
@@ -127,7 +128,8 @@ impl<G: Group> DKGProtocol<G> {
             let mut ctx = self.pub_data.ctx.clone();
             ctx.append(&mut k.to_le_bytes().to_vec());
 
-            let message1 = messages1.iter().find(|m| m.sender == k).expect(&format!("Missing message from {}", k));
+            let message1 = &messages1[k];
+            assert_eq!(message1.sender, k);
             let payload = &message1.payload;
             assert_eq!(payload.phi_is.len(), l);
             assert_eq!(payload.zkps.len(), l);
@@ -160,6 +162,7 @@ impl<G: Group> DKGProtocol<G> {
     }
 
     // Check received data against stuff committed at step 1, and compute own secret and partial public key.
+    // Assumes messages1 and messages2 to be ordered, i.e., messages1[k].sender == k
     pub fn step_3(&self, state1: &SecretState<DKGStateStep1<G>>, messages1: &Vec<BroadcastMessage<DKGMessageStep1<G>>>, messages2: &Vec<Message<DKGMessageStep2<G>>>) -> DKGResult<G> {
         let l = self.pub_data.l;
         let t = self.pub_data.t;
@@ -173,11 +176,13 @@ impl<G: Group> DKGProtocol<G> {
                 continue;
             }
 
-            let message1 = messages1.iter().find(|m| m.sender == k).expect(&format!("Missing message 1 from {}", k));
+            let message1 = &messages1[k];
+            assert_eq!(message1.sender, k);
             assert_eq!(message1.payload.phi_is.len(), l);
             assert_eq!(message1.payload.zkps.len(), l);
 
-            let message2 = messages2.iter().find(|m| m.sender == k).expect(&format!("Missing message 2 from {}", k));
+            let message2 = &messages2[k];
+            assert_eq!(message2.sender, k);
             assert_eq!(message2.payload.f_is.len(), l);
             assert_eq!(message2.receiver[0], self.trustee_index);
 
@@ -204,7 +209,8 @@ impl<G: Group> DKGProtocol<G> {
                     if k == self.trustee_index {
                         ski = ski + &pol_eval::<G>(&*state1.0.a_is[i], &G::Scalar::from((k + 1) as u64));
                     } else {
-                        let message2 = messages2.iter().find(|m| m.sender == k).expect(&format!("Missing message 2 from {}", k));
+                        let message2 = &messages2[k];
+                        assert_eq!(message2.sender, k);
                         assert_eq!(message2.receiver[0], self.trustee_index);
                         ski = ski + &message2.payload.f_is[i];
                     }
@@ -221,7 +227,8 @@ impl<G: Group> DKGProtocol<G> {
             .map(|i| {
                 let mut gpki = G::identity();
                 for k in 0..n {
-                    let message1 = messages1.iter().find(|m| m.sender == k).expect(&format!("Missing message 1 from {}", k));
+                    let message1 = &messages1[k];
+                    assert_eq!(message1.sender, k);
                     gpki = gpki + &message1.payload.phi_is[i][0];
                 }
                 gpki
