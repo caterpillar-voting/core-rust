@@ -60,3 +60,8 @@ minor technical:
 - mul by basepoint separate overload for optimizations; use separate type? use if/else in mul overload?
 - Remove Clone/Default in group; or can group/point/scalar architecture to avoid this ugly clone?
 - get_challenge required to be stateless (in contrast to ScalarMessageEncoder.decoder); is this a problem?
+
+optimization potential:
+- DKG: 
+  - During step 1, we do l zkps, where l is the width of the multi-ElGamal. We could perhaps have a global dedicated zkp that is cheaper.
+  - It probably would be worth it to optimize Lagrange interpolation since it is quite used in threshold computations. For example, one could keep some table of lazily pre-computed coefficients, so that we save computations if the reconstruction sets are fairly stable.
