@@ -99,6 +99,10 @@ impl<G: Group> DecryptionProtocol<G> {
         let zkp = ZKPCorrectExp::<G>::default();
         let mut successful = true;
         for message1 in messages1.iter() {
+            if message1.sender == self.trustee_index {
+                continue;
+            }
+
             assert_eq!(message1.payload.pd_l.len(), l);
             assert_eq!(message1.payload.zkp_l.len(), l);
             assert_eq!(pks[message1.sender].len(), l);
@@ -151,7 +155,6 @@ mod tests {
     fn emulate_dkg(n: usize, t: usize, l: usize) -> (PublicKey<G>, Vec<PublicKey<G>>, Vec<SecretKey<G>>) {
         let mut rng = thread_rng();
 
-        // DKG
         let polynomials = (0..l).map(|_| (0..t).map(|_| G::scalar_random(&mut rng)).collect::<Vec<_>>()).collect::<Vec<_>>();
         let eval = |r: usize, x: u64| polynomial_evaluation::<G>(&polynomials[r], &S::from(x));
         let sks = (0..n).map(|i| SecretKey((0..l).map(|r| eval(r, (i + 1) as u64)).collect::<Vec<_>>())).collect::<Vec<_>>();
@@ -165,7 +168,6 @@ mod tests {
         let mut rng = thread_rng();
         let m = (0..pk.len()).map(|_| G::point_random(&mut rng)).collect::<Vec<_>>();
 
-        // Prepare an encrypted message
         let el_gamal = ElGamal::<G>::new(pk.len());
         let r = G::scalar_random(&mut rng);
         let c = el_gamal.encrypt(&pk, &r, &m);
@@ -176,7 +178,6 @@ mod tests {
     fn do_step_1(n: usize, t: usize, l: usize, ctx: &[u8], c: &Vec<P>, pks: &Vec<PublicKey<G>>, sks: &Vec<SecretKey<G>>) -> Vec<BroadcastMessage<DistributedDecryptionStep1<G>>> {
         let mut rng = thread_rng();
 
-        // Do partial decryption
         let mut part_dec = vec![];
         for i in 0..n {
             let protocol = DecryptionProtocol::<G>::new(n, t, l, ctx, i);
@@ -209,7 +210,7 @@ mod tests {
 
     #[test]
     #[should_panic(expected = "insufficient messages")]
-    pub fn run_insufficient() {
+    pub fn insufficient_trustees() {
         let (n, t, l, ctx) = (3, 2, 2, "test".as_bytes());
         let (gpk, pks, sks) = emulate_dkg(n, t, l);
         let (_, c) = emulate_encryption(gpk);
@@ -222,5 +223,25 @@ mod tests {
         part_dec.remove(0);
         let protocol = DecryptionProtocol::<G>::new(n, t, l, ctx, 0);
         protocol.step_2(&c, &pks, &part_dec).unwrap();
+    }
+
+    #[test]
+    pub fn invalid_zkp() {
+        let (n, t, l, ctx) = (3, 2, 2, "test".as_bytes());
+        let (gpk, pks, sks) = emulate_dkg(n, t, l);
+        let (_, c) = emulate_encryption(gpk);
+
+        // Do partial decryption
+        let mut part_dec = do_step_1(n, t, l, ctx, &c, &pks, &sks);
+
+        // fake own ZKP: irrelevant as not checked
+        part_dec[0].payload.zkp_l[0].1 = G::scalar_random(&mut thread_rng());
+        let protocol = DecryptionProtocol::<G>::new(n, t, l, ctx, 0);
+        assert!(protocol.step_2(&c, &pks, &part_dec).is_ok());
+
+        // Fake other ZKP
+        part_dec[1].payload.zkp_l[0].1 = G::scalar_random(&mut thread_rng());
+        let protocol = DecryptionProtocol::<G>::new(n, t, l, ctx, 0);
+        assert!(protocol.step_2(&c, &pks, &part_dec).is_err());
     }
 }
