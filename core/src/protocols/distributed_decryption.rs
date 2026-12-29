@@ -111,12 +111,12 @@ impl<G: Group> DecryptionProtocol<G> {
         }
 
         let decryption = (0..l)
-            .map(|i| {
+            .map(|r| {
                 let mut d = G::identity();
-                for j in 0..messages1.len() {
-                    d = d + &(messages1[j].payload.pd_l[i] * &lagrange_coefficients[j]);
+                for (i, message1) in messages1.iter().enumerate() {
+                    d = d + &(message1.payload.pd_l[r] * &lagrange_coefficients[i]);
                 }
-                c[i + 1] - &d
+                c[r + 1] - &d
             })
             .collect::<Vec<_>>();
 
