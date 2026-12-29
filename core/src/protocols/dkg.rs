@@ -251,10 +251,10 @@ mod tests {
     use crate::foundation::group::Group;
     use crate::foundation::group::ristretto::RistrettoGroup;
     use crate::primitives::encryption::el_gamal::ElGamal;
-    use crate::protocols::distributed_decryption::{collect_partial_dec, partial_decrypt};
     use crate::protocols::dkg::{DKGFinalData, DKGProtocol, DKGPubData};
     use rand::thread_rng;
     use std::marker::PhantomData;
+    use crate::protocols::distributed_decryption::DecryptionProtocol;
 
     type G = RistrettoGroup;
 
@@ -331,11 +331,13 @@ mod tests {
         // Run partial decryptions
         let mut part_dec = vec![];
         for i in 0..trustee_count {
-            let res = partial_decrypt(&sk[i], i, &pk_data, &c, ctx, &mut rng);
+            let protocol = DecryptionProtocol::new(i);
+            let res = protocol.partial_decrypt(&sk[i], &pk_data, &c, ctx, &mut rng);
             part_dec.push(res);
         }
         // Recombine and check
-        let recombined = collect_partial_dec(&pk_data, &c, &part_dec, ctx);
+        let protocol = DecryptionProtocol::new(0);
+        let recombined = protocol.collect_partial_dec(&pk_data, &c, &part_dec, ctx);
         assert_eq!(recombined, m);
     }
 
