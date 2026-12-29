@@ -45,8 +45,16 @@ impl<G: Group> DecryptionProtocol<G> {
     }
 
     /// Partially decrypt
-    pub fn step_1<R: RngCore + CryptoRng>(&self, c: &[G::Point], pks: &Vec<PublicKey<G>>, sk: &SecretKey<G>, rng: &mut R) -> BroadcastMessage<DistributedDecryptionStep1<G>> {
+    ///
+    /// Assumes that `c` has `l+1` entries (0 is the randomness).
+    /// Assumes the `pk` and `sk` are both of size `l`
+    pub fn step_1<R: RngCore + CryptoRng>(&self, c: &[G::Point], pk: &PublicKey<G>, sk: &SecretKey<G>, rng: &mut R) -> BroadcastMessage<DistributedDecryptionStep1<G>> {
         let l = self.pub_data.l;
+        let n = self.pub_data.n;
+        assert_eq!(c.len(), l+1);
+        assert_eq!(pk.len(), l);
+        assert_eq!(sk.0.len(), l);
+
         let mut ctx_i = self.pub_data.ctx.to_vec();
         ctx_i.append(&mut self.trustee_index.to_le_bytes().to_vec());
         let zkp = ZKPCorrectExp::<G>::default();
@@ -57,7 +65,7 @@ impl<G: Group> DecryptionProtocol<G> {
 
                 let mut ctx_ir = ctx_i.to_vec();
                 ctx_ir.append(&mut r.to_le_bytes().to_vec());
-                let pi = zkp.prove(&pks[self.trustee_index][r], &c[0], &d, &sk.0[r], &ctx_ir, rng);
+                let pi = zkp.prove(&pk[r], &c[0], &d, &sk.0[r], &ctx_ir, rng);
 
                 (d, pi)
             })
@@ -73,18 +81,20 @@ impl<G: Group> DecryptionProtocol<G> {
 
     /// Combine the partial decryption into a single decryption.
     ///
+    /// Assumes that `c` has `l+1` entries (0 is the randomness).
     /// Assumes that at least t `messages1` have been collected from different trustees.
     /// Assumes each `message1` to be well-formed, i.e., `message1.pd_l` is of size `l` and `message1.zkp_l` is of size `l`.
-    /// Assumes the `pks` are ordered (i.e., at index i are the `pks` of trustee i) and len(pks[i]) = l
+    /// Assumes the `pks` are ordered (i.e., at index `i` are the `pks` of trustee `i`) and len(pks[i]) = l
     pub fn step_2(&self, c: &[G::Point], pks: &Vec<PublicKey<G>>, messages1: &[BroadcastMessage<DistributedDecryptionStep1<G>>]) -> Result<Vec<G::Point>, &'static str> {
         let l = self.pub_data.l;
         let n = self.pub_data.n;
         let t = self.pub_data.t;
+        assert_eq!(c.len(), l+1);
         assert_eq!(pks.len(), n);
 
         assert!(messages1.len() >= t);
         let trustees = messages1.iter().map(|p| G::Scalar::from((1 + p.sender) as u64)).collect::<Vec<_>>();
-        let lagrange_coefficients = lagrange_coefficients::<G>(&trustees); // note: lagrange will panic if trustees has duplicates
+        let lagrange_coefficients = lagrange_coefficients::<G>(&trustees); // note: will panic if there are duplicates in trustees
 
         // verify ZKP of trustees
         let zkp = ZKPCorrectExp::<G>::default();
@@ -116,7 +126,7 @@ impl<G: Group> DecryptionProtocol<G> {
                 for (i, message1) in messages1.iter().enumerate() {
                     d = d + &(message1.payload.pd_l[r] * &lagrange_coefficients[i]);
                 }
-                c[r + 1] - &d
+                c[r + 1] - &d // r+1 because the randomness is at index 0
             })
             .collect::<Vec<_>>();
 

@@ -332,7 +332,7 @@ mod tests {
         let mut part_dec = vec![];
         for i in 0..trustee_count {
             let protocol = DecryptionProtocol::new(trustee_count, trustee_threshold, l, ctx, i);
-            let res = protocol.step_1(&c, &pk_data.pk, &sk[i], &mut rng);
+            let res = protocol.step_1(&c, &pk_data.pk[i], &sk[i], &mut rng);
             part_dec.push(res);
         }
         // Recombine and check
