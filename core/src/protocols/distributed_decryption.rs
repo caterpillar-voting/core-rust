@@ -50,8 +50,7 @@ impl<G: Group> DecryptionProtocol<G> {
     /// Assumes the `pk` and `sk` are both of size `l`
     pub fn step_1<R: RngCore + CryptoRng>(&self, c: &[G::Point], pk: &PublicKey<G>, sk: &SecretKey<G>, rng: &mut R) -> BroadcastMessage<DistributedDecryptionStep1<G>> {
         let l = self.pub_data.l;
-        let n = self.pub_data.n;
-        assert_eq!(c.len(), l+1);
+        assert_eq!(c.len(), l + 1);
         assert_eq!(pk.len(), l);
         assert_eq!(sk.0.len(), l);
 
@@ -89,7 +88,7 @@ impl<G: Group> DecryptionProtocol<G> {
         let l = self.pub_data.l;
         let n = self.pub_data.n;
         let t = self.pub_data.t;
-        assert_eq!(c.len(), l+1);
+        assert_eq!(c.len(), l + 1);
         assert_eq!(pks.len(), n);
 
         assert!(messages1.len() >= t);
@@ -131,5 +130,56 @@ impl<G: Group> DecryptionProtocol<G> {
             .collect::<Vec<_>>();
 
         Ok(decryption)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::foundation::group::Group;
+    use crate::foundation::group::ristretto::RistrettoGroup;
+    use crate::foundation::math::polynomial_evaluation;
+    use crate::primitives::encryption::SecretKey;
+    use crate::primitives::encryption::el_gamal::ElGamal;
+    use crate::protocols::distributed_decryption::DecryptionProtocol;
+    use rand::thread_rng;
+
+    type G = RistrettoGroup;
+    type Scalar = <G as Group>::Scalar;
+
+    fn test_dkg_full_run_aux(l: usize, n: usize, t: usize) {
+        let mut rng = thread_rng();
+        let ctx = "test_dkg".as_bytes();
+        let m = (0..l).map(|_| G::point_random(&mut rng)).collect::<Vec<_>>();
+
+        // DKG
+        let polynomials = (0..l).map(|_| (0..t).map(|_| G::scalar_random(&mut rng)).collect::<Vec<_>>()).collect::<Vec<_>>();
+        let eval = |r: usize, x: u64| polynomial_evaluation::<G>(&polynomials[r], &Scalar::from(x));
+        let sks = (0..n).map(|i| SecretKey((0..l).map(|r| eval(r, (i + 1) as u64)).collect::<Vec<_>>())).collect::<Vec<_>>();
+        let pks = (0..n).map(|i| (0..l).map(|r| G::basepoint() * &sks[i].0[r]).collect::<Vec<_>>()).collect::<Vec<_>>();
+        let gpk = (0..l).map(|r| G::basepoint() * &polynomials[r][0]).collect::<Vec<_>>();
+
+        // Prepare an encrypted message
+        let el_gamal = ElGamal::<G>::new(l);
+        let r = G::scalar_random(&mut rng);
+        let c = el_gamal.encrypt(&gpk, &r, &m);
+
+        // Do partial decryption
+        let mut part_dec = vec![];
+        for i in 0..n {
+            let protocol = DecryptionProtocol::<G>::new(n, t, l, ctx, i);
+            let res = protocol.step_1(&c, &pks[i], &sks[i], &mut rng);
+            part_dec.push(res);
+        }
+
+        // Do full decryption
+        let protocol = DecryptionProtocol::<G>::new(n, t, l, ctx, 0);
+        let recombined = protocol.step_2(&c, &pks, &part_dec);
+        assert_eq!(recombined.unwrap(), m);
+    }
+
+    #[test]
+    pub fn distributed_decryption_decrypts() {
+        test_dkg_full_run_aux(1, 2, 1);
+        test_dkg_full_run_aux(2, 3, 2);
     }
 }
