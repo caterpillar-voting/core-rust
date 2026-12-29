@@ -31,7 +31,7 @@ pub struct DKGStateStep1<G: Group> {
 }
 #[derive(Clone)]
 pub struct DKGMessageStep1<G: Group> {
-    phi_lt: Vec<Vec<G::Point>>,        // commitments to the secret polynomials. len(phi_lt) = l, len(phi_lt[i]) = t
+    phi_lt: Vec<Vec<G::Point>>,         // commitments to the secret polynomials. len(phi_lt) = l, len(phi_lt[i]) = t
     zkp_l: Vec<(G::Scalar, G::Scalar)>, // zkp that one knows the constant coefficient of the polynomials. len(zkp_l) = l
 }
 // This type serves for messages for a trustee at the end of step 2, and for messages entering step 3.
@@ -83,7 +83,8 @@ impl<G: Group> DKGProtocol<G> {
         }
     }
 
-    // Each trustee generates its polynomial, commits to it, and add a ZKP.
+    /// Generate the secret polynomials which will eventually form the secret keys.
+    /// Further, commit to them and generate a ZKP for the other trustees.
     pub fn step_1<R: RngCore + CryptoRng>(&self, rng: &mut R) -> (SecretState<DKGStateStep1<G>>, BroadcastMessage<DKGMessageStep1<G>>) {
         let l = self.pub_data.l;
         let t = self.pub_data.t;
@@ -114,9 +115,11 @@ impl<G: Group> DKGProtocol<G> {
         )
     }
 
-    // Check the ZKPs of others, compute evaluations of our secret polynomials at other trustees' points.
-    // Assumes messages1 to be ordered, i.e., messages1[k].sender == k
     pub fn step_2(&self, state1: &SecretState<DKGStateStep1<G>>, messages1: &Vec<BroadcastMessage<DKGMessageStep1<G>>>) -> Vec<Message<DKGMessageStep2<G>>> {
+    /// Check the ZKPs of the other trustees, and then compute evaluations of our secret polynomials at other trustees' points.
+    ///
+    /// Assumes `messages1` to be ordered, i.e., `messages1[k].sender == k`.
+    /// Assumes each `message1` to be well-formed, i.e., `message1.phi_lt` is of size `l x t` and `message1.zkp_l` is of size `l`.
         let l = self.pub_data.l;
         let n = self.pub_data.n;
         let zkp: ZKPDiscreteLog<G> = ZKPDiscreteLog::default();
@@ -165,9 +168,13 @@ impl<G: Group> DKGProtocol<G> {
         messages
     }
 
-    // Check received data against stuff committed at step 1, and compute own secret and partial public key.
-    // Assumes messages1 and messages2 to be ordered, i.e., messages1[k].sender == k
-    // Assumes messages2 without the entry k == trustee_index, hence len(messages2) = len(messages1)-1
+    /// Check received data against stuff committed at step 1, and compute own secret and partial public key.
+    ///
+    /// Assumes `messages1` to be ordered, i.e., `messages1[k].sender == k`.
+    /// Assumes each `message1` to be well-formed, i.e., `message1.phi_lt` is of size `l x t` and `message1.zkp_l` is of size `l`.
+    ///
+    /// Assumes `messages2` to be ordered, i.e., `messages1[k].sender == k`, but without the entry `k == trustee_index`, i.e., `len(messages2) = n-1`.
+    /// Assumes each `message2` to be well-formed, i.e., `message2.f_l` is of size `l`.
     pub fn step_3(&self, state1: &SecretState<DKGStateStep1<G>>, messages1: &Vec<BroadcastMessage<DKGMessageStep1<G>>>, messages2: &Vec<Message<DKGMessageStep2<G>>>) -> DKGResult<G> {
         let l = self.pub_data.l;
         let t = self.pub_data.t;
