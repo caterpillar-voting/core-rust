@@ -331,13 +331,13 @@ mod tests {
         // Run partial decryptions
         let mut part_dec = vec![];
         for i in 0..trustee_count {
-            let protocol = DecryptionProtocol::new(i);
-            let res = protocol.partial_decrypt(&sk[i], &pk_data, &c, ctx, &mut rng);
+            let protocol = DecryptionProtocol::new(pk_data.pk.clone(), trustee_threshold, l, ctx, i);
+            let res = protocol.step_1(&sk[i], &c, &mut rng);
             part_dec.push(res);
         }
         // Recombine and check
-        let protocol = DecryptionProtocol::new(0);
-        let recombined = protocol.collect_partial_dec(&pk_data, &c, &part_dec, ctx);
+        let protocol = DecryptionProtocol::new(pk_data.pk.clone(), trustee_threshold, l, ctx, 0);
+        let recombined = protocol.step_2(&c, &part_dec, ctx);
         assert_eq!(recombined, m);
     }
 
