@@ -51,6 +51,7 @@ protocols:
 
 interface:
 - serialization and deserialization of ciphertexts, public keys, private keys and messages
+- ensure project supports wasm 32bits (`usize`, `Scalar::from()`)
 - provide in JS high-level API (see [../core-wasm](core-wasm))
 - provide in CLI high-level API
 
@@ -60,6 +61,7 @@ minor technical:
 - mul by basepoint separate overload for optimizations; use separate type? use if/else in mul overload?
 - Remove Clone/Default in group; or can group/point/scalar architecture to avoid this ugly clone?
 - get_challenge required to be stateless (in contrast to ScalarMessageEncoder.decoder); is this a problem?
+- ZKP prove: pass `&mut ctxt` to avoid copies in get_challenge?
 
 optimization potential:
 - DKG: 

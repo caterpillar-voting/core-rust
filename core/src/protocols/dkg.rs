@@ -98,7 +98,7 @@ impl<G: Group> DKGProtocol<G> {
             .map(|i| {
                 let mut ctxi = ctx.clone();
                 ctxi.append(&mut i.to_le_bytes().to_vec());
-                zkp.prove(&phi_is[i][0], &a_is[i][0], &mut ctxi, rng)
+                zkp.prove(&phi_is[i][0], &a_is[i][0], &ctxi, rng)
             })
             .collect::<Vec<_>>();
 
@@ -137,7 +137,7 @@ impl<G: Group> DKGProtocol<G> {
             for i in 0..l {
                 let mut ctxi = ctx.clone();
                 ctxi.append(&mut i.to_le_bytes().to_vec());
-                assert!(zkp.verify(&payload.phi_is[i][0], &payload.zkps[i].0, &payload.zkps[i].1, &mut ctxi));
+                assert!(zkp.verify(&payload.phi_is[i][0], &payload.zkps[i].0, &payload.zkps[i].1, &ctxi));
             }
         }
 
