@@ -2,12 +2,12 @@
 // We pick indexes as follows: i for trustees, r for width of the multi-ElGamal, k for threshold
 // WARNING: the "value" at which we evaluate the polynomials is i+1, where i is the trustee number. Evaluation at 0 is reserved for the global public key.
 
-use std::fmt;
 use crate::foundation::group::Group;
 use crate::primitives::encryption::{Context, PublicKey, SecretKey};
 use crate::primitives::zkp::discrete_log::ZKPDiscreteLog;
 use crate::protocols::{BroadcastMessage, Message, SecretState};
 use rand_core::{CryptoRng, RngCore};
+use std::fmt;
 use std::marker::PhantomData;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
@@ -203,7 +203,12 @@ impl<G: Group> DKGProtocol<G> {
     ///
     /// Assumes `messages2` to be ordered, i.e., `messages1[k].sender == k`, but without the entry `k == trustee_index`, i.e., `len(messages2) = n-1`.
     /// Assumes each `message2` to be well-formed, i.e., `message2.f_l` is of size `l`.
-    pub fn step_3(&self, state1: &SecretState<DKGStateStep1<G>>, messages1: &Vec<BroadcastMessage<DKGMessageStep1<G>>>, messages2: &Vec<Message<DKGMessageStep2<G>>>) -> Result<DKGResult<G>, DKGError> {
+    pub fn step_3(
+        &self,
+        state1: &SecretState<DKGStateStep1<G>>,
+        messages1: &Vec<BroadcastMessage<DKGMessageStep1<G>>>,
+        messages2: &Vec<Message<DKGMessageStep2<G>>>,
+    ) -> Result<DKGResult<G>, DKGError> {
         let l = self.pub_data.l;
         let t = self.pub_data.t;
         let n = self.pub_data.n;
