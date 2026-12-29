@@ -5,8 +5,8 @@ use crate::foundation::math::lagrange_coefficients;
 use crate::primitives::encryption::{Context, PublicKey, SecretKey};
 use crate::primitives::zkp::correct_exp::ZKPCorrectExp;
 use crate::protocols::BroadcastMessage;
-use crate::protocols::dkg::{DKGFinalData, DKGPubData};
 use rand_core::{CryptoRng, RngCore};
+use std::marker::PhantomData;
 
 #[allow(dead_code)]
 pub struct DistributedDecryptionStep1<G: Group> {
@@ -15,35 +15,37 @@ pub struct DistributedDecryptionStep1<G: Group> {
 }
 
 #[derive(Clone)]
-pub struct DistributedDecryptionPubData<G: Group> {
-    l: usize,              // width of the multi-ElGamal
-    t: usize,              // threshold (at least t trustees are required to decrypt)
-    ctx: Context,          // context
-    pk: Vec<PublicKey<G>>, // public key of each trustee. len(pk) = n, len(pk[i]) = l.
+pub struct DistributedDecryptionPubData {
+    l: usize,     // width of the multi-ElGamal
+    n: usize,     // number of trustees
+    t: usize,     // threshold (at least t trustees are required to decrypt)
+    ctx: Context, // context
 }
 
 pub struct DecryptionProtocol<G: Group> {
-    pub pub_data: DistributedDecryptionPubData<G>,
-    trustee_index: usize,
+    pub pub_data: DistributedDecryptionPubData,
+    pub trustee_index: usize,
+    _marker: PhantomData<G>,
 }
 
 impl<G: Group> DecryptionProtocol<G> {
-    pub fn new(trustees_public_keys: Vec<PublicKey<G>>, trustee_threshold: usize, length: usize, ctx: &[u8], trustee_index: usize) -> Self {
+    pub fn new(trustees_count: usize, trustee_threshold: usize, length: usize, ctx: &[u8], trustee_index: usize) -> Self {
         let ctx = ctx.to_vec();
-        assert!(trustee_threshold < trustees_public_keys.len());
+        assert!(trustee_threshold < trustees_count);
         Self {
             pub_data: DistributedDecryptionPubData {
-                pk: trustees_public_keys,
                 l: length,
+                n: trustees_count,
                 t: trustee_threshold,
                 ctx,
             },
             trustee_index,
+            _marker: Default::default(),
         }
     }
 
     /// Partially decrypt
-    pub fn step_1<R: RngCore + CryptoRng>(&self, sk: &SecretKey<G>, c: &[G::Point], rng: &mut R) -> BroadcastMessage<DistributedDecryptionStep1<G>> {
+    pub fn step_1<R: RngCore + CryptoRng>(&self, c: &[G::Point], pks: &Vec<PublicKey<G>>, sk: &SecretKey<G>, rng: &mut R) -> BroadcastMessage<DistributedDecryptionStep1<G>> {
         let l = self.pub_data.l;
         let mut ctx_i = self.pub_data.ctx.to_vec();
         ctx_i.append(&mut self.trustee_index.to_le_bytes().to_vec());
@@ -55,7 +57,7 @@ impl<G: Group> DecryptionProtocol<G> {
 
                 let mut ctx_ir = ctx_i.to_vec();
                 ctx_ir.append(&mut r.to_le_bytes().to_vec());
-                let pi = zkp.prove(&self.pub_data.pk[self.trustee_index][r], &c[0], &d, &sk.0[r], &ctx_ir, rng);
+                let pi = zkp.prove(&pks[self.trustee_index][r], &c[0], &d, &sk.0[r], &ctx_ir, rng);
 
                 (d, pi)
             })
@@ -72,30 +74,43 @@ impl<G: Group> DecryptionProtocol<G> {
     /// Combine the partial decryption into a single decryption.
     ///
     /// Assumes that at least t `messages1` have been collected from different trustees.
-    pub fn step_2(&self, c: &[G::Point], messages1: &[BroadcastMessage<DistributedDecryptionStep1<G>>], ctx: &[u8]) -> Vec<G::Point> {
-        let n = self.pub_data.pk.len();
+    /// Assumes each `message1` to be well-formed, i.e., `message1.pd_l` is of size `l` and `message1.zkp_l` is of size `l`.
+    /// Assumes the `pks` are ordered (i.e., at index i are the `pks` of trustee i) and len(pks[i]) = l
+    pub fn step_2(&self, c: &[G::Point], pks: &Vec<PublicKey<G>>, messages1: &[BroadcastMessage<DistributedDecryptionStep1<G>>]) -> Result<Vec<G::Point>, &'static str> {
         let l = self.pub_data.l;
+        let n = self.pub_data.n;
         let t = self.pub_data.t;
+        assert_eq!(pks.len(), n);
+
         assert!(messages1.len() >= t);
-
         let trustees = messages1.iter().map(|p| G::Scalar::from((1 + p.sender) as u64)).collect::<Vec<_>>();
-        let lagrange_coefficients = lagrange_coefficients::<G>(&trustees);
+        let lagrange_coefficients = lagrange_coefficients::<G>(&trustees); // note: lagrange will panic if trustees has duplicates
 
+        // verify ZKP of trustees
         let zkp = ZKPCorrectExp::<G>::default();
-        for i in 0..n {
-            let p = &messages1[i];
-            let mut ctx_i = ctx.to_vec();
-            ctx_i.append(&mut i.to_le_bytes().to_vec());
+        let mut successful = true;
+        for message1 in messages1.iter() {
+            assert_eq!(message1.payload.pd_l.len(), l);
+            assert_eq!(message1.payload.zkp_l.len(), l);
+            assert_eq!(pks[message1.sender].len(), l);
+
+            let mut ctx_i = self.pub_data.ctx.to_vec();
+            ctx_i.append(&mut message1.sender.to_le_bytes().to_vec());
 
             for r in 0..l {
                 let mut ctx_ir = ctx_i.to_vec();
                 ctx_ir.append(&mut r.to_le_bytes().to_vec());
-                let d = p.payload.pd_l[r];
-                let pi = p.payload.zkp_l[r];
-                assert!(zkp.verify(&self.pub_data.pk[p.sender][r], &c[0], &d, &pi.0, &pi.1, &ctx_ir));
+                let d = message1.payload.pd_l[r];
+                let pi = message1.payload.zkp_l[r];
+                successful = successful && zkp.verify(&pks[message1.sender][r], &c[0], &d, &pi.0, &pi.1, &ctx_ir);
             }
         }
-        (0..l)
+
+        if !successful {
+            return Err("ZKP verification failed");
+        }
+
+        let decryption = (0..l)
             .map(|i| {
                 let mut d = G::identity();
                 for j in 0..messages1.len() {
@@ -103,6 +118,8 @@ impl<G: Group> DecryptionProtocol<G> {
                 }
                 c[i + 1] - &d
             })
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>();
+
+        Ok(decryption)
     }
 }
