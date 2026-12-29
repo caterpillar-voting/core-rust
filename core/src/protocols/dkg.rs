@@ -9,6 +9,7 @@ use crate::protocols::{BroadcastMessage, Message, SecretState};
 use rand_core::{CryptoRng, RngCore};
 use std::marker::PhantomData;
 use zeroize::{Zeroize, ZeroizeOnDrop};
+use crate::foundation::math::polynomial_evaluation;
 
 #[derive(Clone)]
 pub struct DKGPubData {
@@ -55,16 +56,6 @@ pub struct DKGFinalData<G: Group> {
     pub t: usize,              // threshold (at least t trustees are required to decrypt)
     pub pk: Vec<PublicKey<G>>, // public key of each trustee. len(pk) = n, len(pk[i]) = l.
     pub gpk: PublicKey<G>,     // global public key.
-}
-
-// Horner scheme for polynomial evaluation.
-fn pol_eval<G: Group>(pol: &[G::Scalar], x: &G::Scalar) -> G::Scalar {
-    let t = pol.len();
-    let mut res = pol[t - 1].clone();
-    for i in (0..(t - 1)).rev() {
-        res = res * &x + &pol[i];
-    }
-    res
 }
 
 impl<G: Group> DKGProtocol<G> {
@@ -157,7 +148,7 @@ impl<G: Group> DKGProtocol<G> {
             let i_plus_one = G::Scalar::from((i + 1) as u64);
             let message = Message {
                 payload: DKGMessageStep2 {
-                    f_l: (0..l).map(|r| pol_eval::<G>(&*state1.0.a_lt[r], &i_plus_one)).collect::<Vec<_>>(),
+                    f_l: (0..l).map(|r| polynomial_evaluation::<G>(&*state1.0.a_lt[r], &i_plus_one)).collect::<Vec<_>>(),
                 },
                 sender: self.trustee_index,
                 receiver: vec![i],
@@ -222,7 +213,7 @@ impl<G: Group> DKGProtocol<G> {
                 let mut sk_r = G::Scalar::from(0u64);
                 for i in 0..n {
                     if i == self.trustee_index {
-                        sk_r = sk_r + &pol_eval::<G>(&*state1.0.a_lt[r], &G::Scalar::from((i + 1) as u64));
+                        sk_r = sk_r + &polynomial_evaluation::<G>(&*state1.0.a_lt[r], &G::Scalar::from((i + 1) as u64));
                     } else {
                         let i_index = if i > self.trustee_index { i - 1 } else { i };
                         let message2 = &messages2[i_index];

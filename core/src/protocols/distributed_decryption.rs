@@ -3,7 +3,7 @@ use crate::primitives::encryption::SecretKey;
 use crate::primitives::zkp::correct_exp::ZKPCorrectExp;
 use crate::protocols::dkg::DKGFinalData;
 use rand_core::{CryptoRng, RngCore};
-
+use crate::foundation::math::lagrange_coefficients;
 // TODO FM: refactor to proper protocol abstraction
 
 #[allow(dead_code)]
@@ -40,7 +40,7 @@ pub fn collect_partial_dec<G: Group>(pk_data: &DKGFinalData<G>, c: &[G::Point], 
     assert!(partial_dec.len() >= t);
     let zkp = ZKPCorrectExp::<G>::default();
     let trustees = partial_dec.iter().map(|p| G::Scalar::from((1 + p.trustee) as u64)).collect::<Vec<_>>();
-    let lagrange_coeff = lagrange_coeff::<G>(&trustees);
+    let lagrange_coefficients = lagrange_coefficients::<G>(&trustees);
     for k in 0..n {
         let p = &partial_dec[k];
         for i in 0..l {
@@ -56,34 +56,9 @@ pub fn collect_partial_dec<G: Group>(pk_data: &DKGFinalData<G>, c: &[G::Point], 
         .map(|i| {
             let mut d = G::identity();
             for j in 0..partial_dec.len() {
-                d = d + &(partial_dec[j].part_dec[i] * &lagrange_coeff[j]);
+                d = d + &(partial_dec[j].part_dec[i] * &lagrange_coefficients[j]);
             }
             c[i + 1] - &d
-        })
-        .collect::<Vec<_>>()
-}
-
-// Lagrange coefficients
-#[allow(dead_code)]
-fn lagrange_coeff<G: Group>(abscissae: &[G::Scalar]) -> Vec<G::Scalar> {
-    let n = abscissae.len();
-    for &x in abscissae {
-        assert!(x != G::Scalar::from(0u64));
-    }
-    (0..n)
-        .map(|i| {
-            let mut denom = G::Scalar::from(1u64);
-            let mut num = G::Scalar::from(1u64);
-            for j in 0..n {
-                if i == j {
-                    continue;
-                }
-                assert!(abscissae[i] != abscissae[j]);
-                denom = denom * &(abscissae[j] - &abscissae[i]);
-                num = num * &abscissae[j];
-            }
-            denom = G::scalar_inverse(&denom).unwrap();
-            num * &denom
         })
         .collect::<Vec<_>>()
 }
