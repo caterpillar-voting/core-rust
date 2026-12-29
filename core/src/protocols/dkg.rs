@@ -1,6 +1,6 @@
-// Implementation of the FROST DKG: https://eprint.iacr.org/2020/852.pdf. Use Figure 1 on page 12 to follow the protocol. Note that we execute it l-times in parallel, to have l public keys for multi-recipient ElGamal.
-// The naming does not fully align to the paper. With i we index the width of the multi-recipient ElGamal, with s we index the threshold.
-// Participants are numbered from 0 to n-1 (WARNING: the "value" at which we evaluate the polynomials is k+1, where k is the participant number. Evaluation at 0 is reserved for the global public key.)
+// Implementation of the FROST DKG: https://eprint.iacr.org/2020/852.pdf. Use Figure 1 on page 12 to follow the protocol. We run the protocol l times in parallel, to get l public keys for multi-recipient ElGamal.
+// We pick indexes as follows: i for trustees, r for width of the multi-ElGamal, k for threshold
+// WARNING: the "value" at which we evaluate the polynomials is i+1, where i is the trustee number. Evaluation at 0 is reserved for the global public key.
 
 use crate::foundation::group::Group;
 use crate::primitives::encryption::{Context, PublicKey, SecretKey};
@@ -13,8 +13,8 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 #[derive(Clone)]
 pub struct DKGPubData {
     l: usize,     // width of the multi-ElGamal
-    n: usize,     // number of participants
-    t: usize,     // threshold (at least t participants are required to decrypt)
+    n: usize,     // number of trustees
+    t: usize,     // threshold (at least t trustees are required to decrypt)
     ctx: Context, // context
 }
 
@@ -27,19 +27,19 @@ pub struct DKGProtocol<G: Group> {
 // Data types for step 1
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct DKGStateStep1<G: Group> {
-    a_is: Vec<Vec<G::Scalar>>, // the coefficients of the l secret polynomials. len(a_is) = l, len(a_is[i]) = t
+    a_lt: Vec<Vec<G::Scalar>>, // the coefficients of the l secret polynomials. len(a_lt) = l, len(a_lt[i]) = t
 }
 #[derive(Clone)]
 pub struct DKGMessageStep1<G: Group> {
-    phi_is: Vec<Vec<G::Point>>,        // commitments to the secret polynomials. len(phi_is) = l, len(phi_is[i]) = t
-    zkps: Vec<(G::Scalar, G::Scalar)>, // zkp that one knows the constant coefficient of the polynomials. len(zkps) = l
+    phi_lt: Vec<Vec<G::Point>>,        // commitments to the secret polynomials. len(phi_lt) = l, len(phi_lt[i]) = t
+    zkp_l: Vec<(G::Scalar, G::Scalar)>, // zkp that one knows the constant coefficient of the polynomials. len(zkp_l) = l
 }
-// This type serves for messages for a participant at the end of step 2, and for messages entering step 3.
-// For the outgoing message, the f_is are the evaluations of the polynomials at the value k+1, where k is the recipient number seen as a G::Scalar. len(f_is) = l.
-// For the ingoing message, the i-th entry of f_is contains the evaluation of the i-th polynomial at the value k+1, where k is "self", i.e. the trustee that is currently running step 3.
+// This type serves for messages for a trustee at the end of step 2, and for messages entering step 3.
+// For the outgoing message, the r-th entry of f_l contains the evaluation of the r-th polynomial at the value i+1, where i is the recipient number seen as a G::Scalar. len(f_l) = l.
+// For the ingoing message, the r-th entry of f_l contains the evaluation of the r-th polynomial at the value i+1, where i is "self", i.e., the trustee that is currently running step 3.
 #[derive(Clone)]
 pub struct DKGMessageStep2<G: Group> {
-    f_is: Vec<G::Scalar>,
+    f_l: Vec<G::Scalar>,
 }
 
 // Data types for step 3
@@ -51,8 +51,8 @@ pub struct DKGResult<G: Group> {
 
 pub struct DKGFinalData<G: Group> {
     pub l: usize,              // width of the multi-ElGamal
-    pub n: usize,              // number of participants
-    pub t: usize,              // threshold (at least t participants are required to decrypt)
+    pub n: usize,              // number of trustees
+    pub t: usize,              // threshold (at least t trustees are required to decrypt)
     pub pk: Vec<PublicKey<G>>, // public key of each trustee. len(pk) = n, len(pk[i]) = l.
     pub gpk: PublicKey<G>,     // global public key.
 }
@@ -83,8 +83,7 @@ impl<G: Group> DKGProtocol<G> {
         }
     }
 
-    // Each participant/trustee generates its polynomial, commits to it, and add a zkp.
-    // The parameter 'trustee' is the id of the trustee, i.e. an integer from 0 to n-1.
+    // Each trustee generates its polynomial, commits to it, and add a ZKP.
     pub fn step_1<R: RngCore + CryptoRng>(&self, rng: &mut R) -> (SecretState<DKGStateStep1<G>>, BroadcastMessage<DKGMessageStep1<G>>) {
         let l = self.pub_data.l;
         let t = self.pub_data.t;
@@ -93,71 +92,72 @@ impl<G: Group> DKGProtocol<G> {
         let mut ctx = self.pub_data.ctx.clone();
         ctx.append(&mut self.trustee_index.to_le_bytes().to_vec());
 
-        // Figure 1, round 1, step 1: sample random values
-        let a_is = (0..l).map(|_| (0..t).map(|_| G::scalar_random(rng)).collect::<Vec<_>>()).collect::<Vec<_>>();
-        // Figure 1, round 1, step 3: compute commitments. step 3 is done first as phi_is can be reused in step 2
-        let phi_is = (0..l).map(|i| (0..t).map(|j| G::basepoint() * &a_is[i][j]).collect::<Vec<_>>()).collect::<Vec<_>>();
-        // Figure 1, round 1, step 2: ZKP of a_is[i][0]
-        let zkps = (0..l)
-            .map(|i| {
-                let mut ctxi = ctx.clone();
-                ctxi.append(&mut i.to_le_bytes().to_vec());
-                zkp.prove(&phi_is[i][0], &a_is[i][0], &ctxi, rng)
+        // Figure 1, round 1, step 1: sample random values.
+        let a_lt = (0..l).map(|_| (0..t).map(|_| G::scalar_random(rng)).collect::<Vec<_>>()).collect::<Vec<_>>();
+        // Figure 1, round 1, step 3: compute commitments. step 3 is done first as phi_lt can be reused in step 2
+        let phi_lt = (0..l).map(|r| (0..t).map(|k| G::basepoint() * &a_lt[r][k]).collect::<Vec<_>>()).collect::<Vec<_>>();
+        // Figure 1, round 1, step 2: ZKP of a_lt[r][0]
+        let zkp_l = (0..l)
+            .map(|r| {
+                let mut ctx_r = ctx.clone();
+                ctx_r.append(&mut r.to_le_bytes().to_vec());
+                zkp.prove(&phi_lt[r][0], &a_lt[r][0], &ctx_r, rng)
             })
             .collect::<Vec<_>>();
 
         (
-            SecretState(DKGStateStep1 { a_is }),
+            SecretState(DKGStateStep1 { a_lt }),
             BroadcastMessage {
-                payload: DKGMessageStep1 { phi_is, zkps },
+                payload: DKGMessageStep1 { phi_lt, zkp_l },
                 sender: self.trustee_index,
             },
         )
     }
 
-    // Check the zkps of others, compute evaluations of our secret polynomials at other trustees' points.
-    // Assumes messages1 and messages2 to be ordered, i.e., messages1[k].sender == k
+    // Check the ZKPs of others, compute evaluations of our secret polynomials at other trustees' points.
+    // Assumes messages1 to be ordered, i.e., messages1[k].sender == k
     pub fn step_2(&self, state1: &SecretState<DKGStateStep1<G>>, messages1: &Vec<BroadcastMessage<DKGMessageStep1<G>>>) -> Vec<Message<DKGMessageStep2<G>>> {
         let l = self.pub_data.l;
         let n = self.pub_data.n;
         let zkp: ZKPDiscreteLog<G> = ZKPDiscreteLog::default();
 
-        // Figure 1, round 1, step 5: check ZKPs of other participants
+        // Figure 1, round 1, step 5: check ZKPs of other trustees
         assert_eq!(messages1.len(), n);
-        for k in 0..n {
-            if k == self.trustee_index {
+        for i in 0..n {
+            if i == self.trustee_index {
                 continue;
             }
 
             let mut ctx = self.pub_data.ctx.clone();
-            ctx.append(&mut k.to_le_bytes().to_vec());
+            ctx.append(&mut i.to_le_bytes().to_vec());
 
-            let message1 = &messages1[k];
-            assert_eq!(message1.sender, k);
+            let message1 = &messages1[i];
+            assert_eq!(message1.sender, i);
             let payload = &message1.payload;
-            assert_eq!(payload.phi_is.len(), l);
-            assert_eq!(payload.zkps.len(), l);
+            assert_eq!(payload.phi_lt.len(), l);
+            assert_eq!(payload.zkp_l.len(), l);
 
-            for i in 0..l {
+            for r in 0..l {
                 let mut ctxi = ctx.clone();
-                ctxi.append(&mut i.to_le_bytes().to_vec());
-                assert!(zkp.verify(&payload.phi_is[i][0], &payload.zkps[i].0, &payload.zkps[i].1, &ctxi));
+                ctxi.append(&mut r.to_le_bytes().to_vec());
+                assert!(zkp.verify(&payload.phi_lt[r][0], &payload.zkp_l[r].0, &payload.zkp_l[r].1, &ctxi));
             }
         }
 
-        // Figure 1, round 2, step 1: evaluate polynomial for each trustee
+        // Figure 1, round 2, step 1: evaluate polynomial for each trustee. Note that the paper indexes the other trustees with l, while we here continue to use i.
         let mut messages: Vec<Message<DKGMessageStep2<G>>> = vec![];
-        for k in 0..n {
-            if k == self.trustee_index {
+        for i in 0..n {
+            if i == self.trustee_index {
                 continue;
             }
 
+            let i_plus_one = G::Scalar::from((i + 1) as u64);
             let message = Message {
                 payload: DKGMessageStep2 {
-                    f_is: (0..l).map(|i| pol_eval::<G>(&*state1.0.a_is[i], &G::Scalar::from((k + 1) as u64))).collect::<Vec<_>>(),
+                    f_l: (0..l).map(|r| pol_eval::<G>(&*state1.0.a_lt[r], &i_plus_one)).collect::<Vec<_>>(),
                 },
                 sender: self.trustee_index,
-                receiver: vec![k],
+                receiver: vec![i],
             };
             messages.push(message)
         }
@@ -173,72 +173,74 @@ impl<G: Group> DKGProtocol<G> {
         let t = self.pub_data.t;
         let n = self.pub_data.n;
 
-        // Figure 1, round 2, step 2: verify shares of other participants
+        // Figure 1, round 2, step 2: verify shares of other trustees
         assert_eq!(messages1.len(), n);
         assert_eq!(messages2.len(), n - 1);
-        for k in 0..n {
-            if k == self.trustee_index {
+        for i in 0..n {
+            if i == self.trustee_index {
                 continue;
             }
 
-            let message1 = &messages1[k];
-            assert_eq!(message1.sender, k);
-            assert_eq!(message1.payload.phi_is.len(), l);
-            assert_eq!(message1.payload.zkps.len(), l);
+            let message1 = &messages1[i];
+            assert_eq!(message1.sender, i);
+            assert_eq!(message1.payload.phi_lt.len(), l);
+            assert_eq!(message1.payload.zkp_l.len(), l);
 
-            let k_index = if k > self.trustee_index { k - 1 } else { k };
-            let message2 = &messages2[k_index];
-            assert_eq!(message2.sender, k);
-            assert_eq!(message2.payload.f_is.len(), l);
+            let i_index = if i > self.trustee_index { i - 1 } else { i };
+            let message2 = &messages2[i_index];
+            assert_eq!(message2.sender, i);
+            assert_eq!(message2.payload.f_l.len(), l);
             assert_eq!(message2.receiver[0], self.trustee_index);
 
-            for i in 0..l {
-                let val = G::basepoint() * &message2.payload.f_is[i]; // g to the i-th polynomial of trustee k evaluated at my point (trustee+1).
-                let mut val2 = G::identity();
-                let mut ii = G::Scalar::from(1u64);
+            for r in 0..l {
+                let left = G::basepoint() * &message2.payload.f_l[r]; // g to the r-th polynomial of trustee i evaluated at my point (trustee+1).
+                let mut right = G::identity();
 
-                let phi_is_i = &message1.payload.phi_is[i];
-                assert_eq!(phi_is_i.len(), t);
-                for j in 0..t {
-                    val2 = val2 + &(phi_is_i[j] * &ii);
-                    ii = ii * &G::Scalar::from((self.trustee_index + 1) as u64);
+                let i_plus_one = G::Scalar::from((self.trustee_index + 1) as u64);
+                let mut i_pow_k = G::Scalar::from(1u64);
+
+                let phi_lt_i = &message1.payload.phi_lt[r];
+                assert_eq!(phi_lt_i.len(), t);
+                for k in 0..t {
+                    right = right + &(phi_lt_i[k] * &i_pow_k);
+                    i_pow_k = i_pow_k * &i_plus_one;
                 }
-                assert_eq!(val, val2);
+                assert_eq!(left, right);
             }
         }
 
         // Figure 1, round 2, step 3: calculate the secret key
         let sk = (0..l)
-            .map(|i| {
-                let mut ski = G::Scalar::from(0u64);
-                for k in 0..n {
-                    if k == self.trustee_index {
-                        ski = ski + &pol_eval::<G>(&*state1.0.a_is[i], &G::Scalar::from((k + 1) as u64));
+            .map(|r| {
+                let mut sk_r = G::Scalar::from(0u64);
+                for i in 0..n {
+                    if i == self.trustee_index {
+                        sk_r = sk_r + &pol_eval::<G>(&*state1.0.a_lt[r], &G::Scalar::from((i + 1) as u64));
                     } else {
-                        let k_index = if k > self.trustee_index { k - 1 } else { k };
-                        let message2 = &messages2[k_index];
-                        assert_eq!(message2.sender, k);
+                        let i_index = if i > self.trustee_index { i - 1 } else { i };
+                        let message2 = &messages2[i_index];
+                        assert_eq!(message2.sender, i);
                         assert_eq!(message2.receiver[0], self.trustee_index);
-                        ski = ski + &message2.payload.f_is[i];
+                        sk_r = sk_r + &message2.payload.f_l[r];
                     }
                 }
-                ski
+                sk_r
             })
             .collect::<Vec<_>>();
 
         // Figure 1, round 2, step 4, part 1: Public key ("verification share")
         let pk = sk.iter().map(|s| G::basepoint() * &s).collect::<Vec<_>>();
 
-        // Figure 1, round 2, step 4, part 2: Global public key
+        // Figure 1, round 2, step 4, part 2: Global public key ("group's public key")
         let gpk = (0..l)
-            .map(|i| {
-                let mut gpki = G::identity();
-                for k in 0..n {
-                    let message1 = &messages1[k];
-                    assert_eq!(message1.sender, k);
-                    gpki = gpki + &message1.payload.phi_is[i][0];
+            .map(|r| {
+                let mut gpk_r = G::identity();
+                for i in 0..n {
+                    let message1 = &messages1[i];
+                    assert_eq!(message1.sender, i);
+                    gpk_r = gpk_r + &message1.payload.phi_lt[r][0];
                 }
-                gpki
+                gpk_r
             })
             .collect::<Vec<_>>();
 
