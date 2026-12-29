@@ -1,4 +1,5 @@
-// Implementation of the FROST DKG. See Eprint 2020/852.
+// Implementation of the FROST DKG: https://eprint.iacr.org/2020/852.pdf. Use Figure 1 on page 12 to follow the protocol. Note that we execute it l-times in parallel, to have l public keys for multi-recipient ElGamal.
+// The naming does not fully align to the paper. With i we index the width of the multi-recipient ElGamal, with s we index the threshold.
 // Participants are numbered from 0 to n-1 (WARNING: the "value" at which we evaluate the polynomials is k+1, where k is the participant number. Evaluation at 0 is reserved for the global public key.)
 
 use crate::foundation::group::Group;
@@ -92,8 +93,11 @@ impl<G: Group> DKGProtocol<G> {
         let mut ctx = self.pub_data.ctx.clone();
         ctx.append(&mut self.trustee_index.to_le_bytes().to_vec());
 
+        // Figure 1, round 1, step 1: sample random values
         let a_is = (0..l).map(|_| (0..t).map(|_| G::scalar_random(rng)).collect::<Vec<_>>()).collect::<Vec<_>>();
+        // Figure 1, round 1, step 3: compute commitments. step 3 is done first as phi_is can be reused in step 2
         let phi_is = (0..l).map(|i| (0..t).map(|j| G::basepoint() * &a_is[i][j]).collect::<Vec<_>>()).collect::<Vec<_>>();
+        // Figure 1, round 1, step 2: ZKP of a_is[i][0]
         let zkps = (0..l)
             .map(|i| {
                 let mut ctxi = ctx.clone();
@@ -118,7 +122,7 @@ impl<G: Group> DKGProtocol<G> {
         let n = self.pub_data.n;
         let zkp: ZKPDiscreteLog<G> = ZKPDiscreteLog::default();
 
-        // check ZKPs of other participants
+        // Figure 1, round 1, step 5: check ZKPs of other participants
         assert_eq!(messages1.len(), n);
         for k in 0..n {
             if k == self.trustee_index {
@@ -141,7 +145,7 @@ impl<G: Group> DKGProtocol<G> {
             }
         }
 
-        // evaluate polynomial for each trustee
+        // Figure 1, round 2, step 1: evaluate polynomial for each trustee
         let mut messages: Vec<Message<DKGMessageStep2<G>>> = vec![];
         for k in 0..n {
             if k == self.trustee_index {
@@ -163,12 +167,13 @@ impl<G: Group> DKGProtocol<G> {
 
     // Check received data against stuff committed at step 1, and compute own secret and partial public key.
     // Assumes messages1 and messages2 to be ordered, i.e., messages1[k].sender == k
+    // Assumes messages2 without the entry k == trustee_index, hence len(messages2) = len(messages1)-1
     pub fn step_3(&self, state1: &SecretState<DKGStateStep1<G>>, messages1: &Vec<BroadcastMessage<DKGMessageStep1<G>>>, messages2: &Vec<Message<DKGMessageStep2<G>>>) -> DKGResult<G> {
         let l = self.pub_data.l;
         let t = self.pub_data.t;
         let n = self.pub_data.n;
 
-        // verify shares of other participants
+        // Figure 1, round 2, step 2: verify shares of other participants
         assert_eq!(messages1.len(), n);
         assert_eq!(messages2.len(), n - 1);
         for k in 0..n {
@@ -202,7 +207,7 @@ impl<G: Group> DKGProtocol<G> {
             }
         }
 
-        // Secret key
+        // Figure 1, round 2, step 3: calculate the secret key
         let sk = (0..l)
             .map(|i| {
                 let mut ski = G::Scalar::from(0u64);
@@ -221,10 +226,10 @@ impl<G: Group> DKGProtocol<G> {
             })
             .collect::<Vec<_>>();
 
-        // Public key
+        // Figure 1, round 2, step 4, part 1: Public key ("verification share")
         let pk = sk.iter().map(|s| G::basepoint() * &s).collect::<Vec<_>>();
 
-        // Global public key
+        // Figure 1, round 2, step 4, part 2: Global public key
         let gpk = (0..l)
             .map(|i| {
                 let mut gpki = G::identity();
