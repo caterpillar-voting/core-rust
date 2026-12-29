@@ -7,6 +7,7 @@ use crate::primitives::encryption::{Context, PublicKey, SecretKey};
 use crate::primitives::zkp::discrete_log::ZKPDiscreteLog;
 use crate::protocols::{BroadcastMessage, Message, SecretState};
 use rand_core::{CryptoRng, RngCore};
+use std::fmt;
 use std::marker::PhantomData;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
@@ -27,11 +28,11 @@ pub struct DKGProtocol<G: Group> {
 // Data types for step 1
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct DKGStateStep1<G: Group> {
-    a_lt: Vec<Vec<G::Scalar>>, // the coefficients of the l secret polynomials. len(a_lt) = l, len(a_lt[i]) = t
+    a_lt: Vec<Vec<G::Scalar>>, // the coefficients of the l secret polynomials. len(a_lt) = l, len(a_lt[k]) = t
 }
 #[derive(Clone)]
 pub struct DKGMessageStep1<G: Group> {
-    phi_lt: Vec<Vec<G::Point>>,         // commitments to the secret polynomials. len(phi_lt) = l, len(phi_lt[i]) = t
+    phi_lt: Vec<Vec<G::Point>>,         // commitments to the secret polynomials. len(phi_lt) = l, len(phi_lt[k]) = t
     zkp_l: Vec<(G::Scalar, G::Scalar)>, // zkp that one knows the constant coefficient of the polynomials. len(zkp_l) = l
 }
 // This type serves for messages for a trustee at the end of step 2, and for messages entering step 3.
@@ -90,8 +91,8 @@ impl<G: Group> DKGProtocol<G> {
         let t = self.pub_data.t;
         let zkp: ZKPDiscreteLog<G> = ZKPDiscreteLog::default();
 
-        let mut ctx = self.pub_data.ctx.clone();
-        ctx.append(&mut self.trustee_index.to_le_bytes().to_vec());
+        let mut ctx_i = self.pub_data.ctx.clone();
+        ctx_i.append(&mut self.trustee_index.to_le_bytes().to_vec());
 
         // Figure 1, round 1, step 1: sample random values.
         let a_lt = (0..l).map(|_| (0..t).map(|_| G::scalar_random(rng)).collect::<Vec<_>>()).collect::<Vec<_>>();
@@ -100,9 +101,9 @@ impl<G: Group> DKGProtocol<G> {
         // Figure 1, round 1, step 2: ZKP of a_lt[r][0]
         let zkp_l = (0..l)
             .map(|r| {
-                let mut ctx_r = ctx.clone();
-                ctx_r.append(&mut r.to_le_bytes().to_vec());
-                zkp.prove(&phi_lt[r][0], &a_lt[r][0], &ctx_r, rng)
+                let mut ctx_ir = ctx_i.clone();
+                ctx_ir.append(&mut r.to_le_bytes().to_vec());
+                zkp.prove(&phi_lt[r][0], &a_lt[r][0], &ctx_ir, rng)
             })
             .collect::<Vec<_>>();
 
@@ -119,20 +120,22 @@ impl<G: Group> DKGProtocol<G> {
     ///
     /// Assumes `messages1` to be ordered, i.e., `messages1[k].sender == k`.
     /// Assumes each `message1` to be well-formed, i.e., `message1.phi_lt` is of size `l x t` and `message1.zkp_l` is of size `l`.
-    pub fn step_2(&self, state1: &SecretState<DKGStateStep1<G>>, messages1: &Vec<BroadcastMessage<DKGMessageStep1<G>>>) -> Vec<Message<DKGMessageStep2<G>>> {
+    pub fn step_2(&self, state1: &SecretState<DKGStateStep1<G>>, messages1: &Vec<BroadcastMessage<DKGMessageStep1<G>>>) -> Result<Vec<Message<DKGMessageStep2<G>>>, &'static str> {
         let l = self.pub_data.l;
+        let t = self.pub_data.t;
         let n = self.pub_data.n;
         let zkp: ZKPDiscreteLog<G> = ZKPDiscreteLog::default();
 
         // Figure 1, round 1, step 5: check ZKPs of other trustees
         assert_eq!(messages1.len(), n);
+        let mut successful = true;
         for i in 0..n {
             if i == self.trustee_index {
                 continue;
             }
 
-            let mut ctx = self.pub_data.ctx.clone();
-            ctx.append(&mut i.to_le_bytes().to_vec());
+            let mut ctx_i = self.pub_data.ctx.clone();
+            ctx_i.append(&mut i.to_le_bytes().to_vec());
 
             let message1 = &messages1[i];
             assert_eq!(message1.sender, i);
@@ -141,10 +144,15 @@ impl<G: Group> DKGProtocol<G> {
             assert_eq!(payload.zkp_l.len(), l);
 
             for r in 0..l {
-                let mut ctxi = ctx.clone();
-                ctxi.append(&mut r.to_le_bytes().to_vec());
-                assert!(zkp.verify(&payload.phi_lt[r][0], &payload.zkp_l[r].0, &payload.zkp_l[r].1, &ctxi));
+                let mut ctx_ir = ctx_i.clone();
+                ctx_ir.append(&mut r.to_le_bytes().to_vec());
+                assert_eq!(payload.phi_lt[r].len(), t);
+                successful = successful && zkp.verify(&payload.phi_lt[r][0], &payload.zkp_l[r].0, &payload.zkp_l[r].1, &ctx_ir);
             }
+        }
+
+        if !successful {
+            return Err("invalid data from trustee(s)");
         }
 
         // Figure 1, round 2, step 1: evaluate polynomial for each trustee. Note that the paper indexes the other trustees with l, while we here continue to use i.
@@ -165,7 +173,7 @@ impl<G: Group> DKGProtocol<G> {
             messages.push(message)
         }
 
-        messages
+        Ok(messages)
     }
 
     /// Check received data against stuff committed at step 1, and compute own secret and partial public key.
@@ -173,9 +181,14 @@ impl<G: Group> DKGProtocol<G> {
     /// Assumes `messages1` to be ordered, i.e., `messages1[k].sender == k`.
     /// Assumes each `message1` to be well-formed, i.e., `message1.phi_lt` is of size `l x t` and `message1.zkp_l` is of size `l`.
     ///
-    /// Assumes `messages2` to be ordered, i.e., `messages1[k].sender == k`, but without the entry `k == trustee_index`, i.e., `len(messages2) = n-1`.
+    /// Assumes `messages2` to be ordered, i.e., `messages2[k].sender == k`, but without the entry `k == trustee_index`, i.e., `len(messages2) = n-1`.
     /// Assumes each `message2` to be well-formed, i.e., `message2.f_l` is of size `l`.
-    pub fn step_3(&self, state1: &SecretState<DKGStateStep1<G>>, messages1: &Vec<BroadcastMessage<DKGMessageStep1<G>>>, messages2: &Vec<Message<DKGMessageStep2<G>>>) -> DKGResult<G> {
+    pub fn step_3(
+        &self,
+        state1: &SecretState<DKGStateStep1<G>>,
+        messages1: &Vec<BroadcastMessage<DKGMessageStep1<G>>>,
+        messages2: &Vec<Message<DKGMessageStep2<G>>>,
+    ) -> Result<DKGResult<G>, &'static str> {
         let l = self.pub_data.l;
         let t = self.pub_data.t;
         let n = self.pub_data.n;
@@ -183,6 +196,7 @@ impl<G: Group> DKGProtocol<G> {
         // Figure 1, round 2, step 2: verify shares of other trustees
         assert_eq!(messages1.len(), n);
         assert_eq!(messages2.len(), n - 1);
+        let mut successful = true;
         for i in 0..n {
             if i == self.trustee_index {
                 continue;
@@ -212,8 +226,12 @@ impl<G: Group> DKGProtocol<G> {
                     right = right + &(phi_lt_i[k] * &i_pow_k);
                     i_pow_k = i_pow_k * &i_plus_one;
                 }
-                assert_eq!(left, right);
+                successful = successful && (left == right);
             }
+        }
+
+        if !successful {
+            return Err("invalid data from trustees");
         }
 
         // Figure 1, round 2, step 3: calculate the secret key
@@ -251,7 +269,7 @@ impl<G: Group> DKGProtocol<G> {
             })
             .collect::<Vec<_>>();
 
-        DKGResult { sk: SecretKey(sk), pk, gpk }
+        Ok(DKGResult { sk: SecretKey(sk), pk, gpk })
     }
 }
 
@@ -302,8 +320,8 @@ mod tests {
         // All trustees run step 2. The output is a list of messages, one for each trustee.
         let mut messages_step2 = vec![];
         for i in 0..trustee_count {
-            let mut mes2 = dkgs[i].step_2(&states_step1[i], &messages_step1);
-            messages_step2.append(&mut mes2);
+            let mes2 = dkgs[i].step_2(&states_step1[i], &messages_step1);
+            messages_step2.append(&mut mes2.unwrap());
         }
 
         // Collect messages for each trustee.
@@ -317,7 +335,7 @@ mod tests {
         let mut result = vec![];
         for i in 0..trustee_count {
             let resi = dkgs[i].step_3(&states_step1[i], &messages_step1, &collected_messages_step2[i]);
-            result.push(resi);
+            result.push(resi.unwrap());
         }
         // Check they agree on the global public key and collect the final data
         for i in 1..trustee_count {
