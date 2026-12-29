@@ -3,13 +3,13 @@
 // WARNING: the "value" at which we evaluate the polynomials is i+1, where i is the trustee number. Evaluation at 0 is reserved for the global public key.
 
 use crate::foundation::group::Group;
+use crate::foundation::math::polynomial_evaluation;
 use crate::primitives::encryption::{Context, PublicKey, SecretKey};
 use crate::primitives::zkp::discrete_log::ZKPDiscreteLog;
 use crate::protocols::{BroadcastMessage, Message, SecretState};
 use rand_core::{CryptoRng, RngCore};
 use std::marker::PhantomData;
 use zeroize::{Zeroize, ZeroizeOnDrop};
-use crate::foundation::math::polynomial_evaluation;
 
 #[derive(Clone)]
 pub struct DKGPubData {
@@ -251,10 +251,10 @@ mod tests {
     use crate::foundation::group::Group;
     use crate::foundation::group::ristretto::RistrettoGroup;
     use crate::primitives::encryption::el_gamal::ElGamal;
+    use crate::protocols::distributed_decryption::DecryptionProtocol;
     use crate::protocols::dkg::{DKGFinalData, DKGProtocol, DKGPubData};
     use rand::thread_rng;
     use std::marker::PhantomData;
-    use crate::protocols::distributed_decryption::DecryptionProtocol;
 
     type G = RistrettoGroup;
 

@@ -40,14 +40,13 @@ pub fn lagrange_coefficients<G: Group>(abscissae: &[G::Scalar]) -> Vec<G::Scalar
             }
             denom = G::scalar_inverse(&denom).unwrap();
             num * &denom
-        }).collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>()
 }
-
-
 
 #[cfg(test)]
 mod tests {
-    use super::{polynomial_evaluation, lagrange_coefficients};
+    use super::{lagrange_coefficients, polynomial_evaluation};
     use crate::foundation::group::Group;
     use crate::foundation::group::ristretto::RistrettoGroup;
 
@@ -111,10 +110,7 @@ mod tests {
             let coefficients = lagrange_coefficients::<G>(&abscissae);
 
             // use coefficients on secrets (index of secret = combination index - 1)
-            let recovered = combination
-                .iter()
-                .zip(&coefficients)
-                .fold(zero, |acc, (&i, lambda)| acc + &(Scalar::from(evaluations[i - 1]) * lambda));
+            let recovered = combination.iter().zip(&coefficients).fold(zero, |acc, (&i, lambda)| acc + &(Scalar::from(evaluations[i - 1]) * lambda));
 
             // the result should sum to 1
             assert_eq!(coefficients.iter().fold(zero, |acc, c| acc + c), one);

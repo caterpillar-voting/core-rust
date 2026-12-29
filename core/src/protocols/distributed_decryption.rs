@@ -1,24 +1,24 @@
 // We pick indexes as follows: i for trustees, r for width of the multi-ElGamal, k for threshold
 
 use crate::foundation::group::Group;
+use crate::foundation::math::lagrange_coefficients;
 use crate::primitives::encryption::{Context, PublicKey, SecretKey};
 use crate::primitives::zkp::correct_exp::ZKPCorrectExp;
+use crate::protocols::BroadcastMessage;
 use crate::protocols::dkg::{DKGFinalData, DKGPubData};
 use rand_core::{CryptoRng, RngCore};
-use crate::foundation::math::lagrange_coefficients;
-use crate::protocols::BroadcastMessage;
 
 #[allow(dead_code)]
 pub struct DistributedDecryptionStep1<G: Group> {
-    pd_l: Vec<G::Point>, // the partial decryption of the l entries of multi-recipient ElGamal. len(pd_l) = l
+    pd_l: Vec<G::Point>,                // the partial decryption of the l entries of multi-recipient ElGamal. len(pd_l) = l
     zkp_l: Vec<(G::Scalar, G::Scalar)>, // zkp that one knows the secret key used to decrypt. len(zkp_l) = l
 }
 
 #[derive(Clone)]
 pub struct DistributedDecryptionPubData<G: Group> {
-    l: usize,     // width of the multi-ElGamal
-    t: usize,     // threshold (at least t trustees are required to decrypt)
-    ctx: Context, // context
+    l: usize,              // width of the multi-ElGamal
+    t: usize,              // threshold (at least t trustees are required to decrypt)
+    ctx: Context,          // context
     pk: Vec<PublicKey<G>>, // public key of each trustee. len(pk) = n, len(pk[i]) = l.
 }
 
@@ -65,7 +65,7 @@ impl<G: Group> DecryptionProtocol<G> {
 
         BroadcastMessage {
             sender: self.trustee_index,
-            payload: DistributedDecryptionStep1 { pd_l, zkp_l }
+            payload: DistributedDecryptionStep1 { pd_l, zkp_l },
         }
     }
 
@@ -106,6 +106,3 @@ impl<G: Group> DecryptionProtocol<G> {
             .collect::<Vec<_>>()
     }
 }
-
-
-
