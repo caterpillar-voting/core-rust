@@ -136,13 +136,13 @@ impl<G: Group> DecryptionProtocol<G> {
 #[cfg(test)]
 mod tests {
     use crate::foundation::group::Group;
-    use crate::foundation::group::ristretto::{RistrettoGroup};
+    use crate::foundation::group::ristretto::RistrettoGroup;
     use crate::foundation::math::polynomial_evaluation;
+    use crate::primitives::encryption::el_gamal::ElGamal;
     use crate::primitives::encryption::{PublicKey, SecretKey};
-    use crate::primitives::encryption::el_gamal::{ElGamal};
+    use crate::protocols::BroadcastMessage;
     use crate::protocols::distributed_decryption::{DecryptionProtocol, DistributedDecryptionStep1};
     use rand::thread_rng;
-    use crate::protocols::BroadcastMessage;
 
     type G = RistrettoGroup;
     type S = <G as Group>::Scalar;
@@ -173,8 +173,7 @@ mod tests {
         (m, c)
     }
 
-    fn do_step_1(n: usize, t: usize, l: usize, ctx: &[u8], c: &Vec<P>, pks: &Vec<PublicKey<G>>, sks: &Vec<SecretKey<G>>) -> Vec<BroadcastMessage<DistributedDecryptionStep1<G>>>
-    {
+    fn do_step_1(n: usize, t: usize, l: usize, ctx: &[u8], c: &Vec<P>, pks: &Vec<PublicKey<G>>, sks: &Vec<SecretKey<G>>) -> Vec<BroadcastMessage<DistributedDecryptionStep1<G>>> {
         let mut rng = thread_rng();
 
         // Do partial decryption
