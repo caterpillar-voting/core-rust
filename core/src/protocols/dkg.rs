@@ -11,21 +11,6 @@ use std::fmt;
 use std::marker::PhantomData;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-/// Errors that can occur while running the DKG.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DKGError {
-    /// The data of the listed trustees (by index) failed to verify.
-    VerificationFailed(Vec<usize>),
-}
-
-impl fmt::Display for DKGError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            DKGError::VerificationFailed(trustees) => write!(f, "invalid data from trustee(s): {:?}", trustees),
-        }
-    }
-}
-
 #[derive(Clone)]
 pub struct DKGPubData {
     l: usize,     // width of the multi-ElGamal
@@ -135,7 +120,7 @@ impl<G: Group> DKGProtocol<G> {
     ///
     /// Assumes `messages1` to be ordered, i.e., `messages1[k].sender == k`.
     /// Assumes each `message1` to be well-formed, i.e., `message1.phi_lt` is of size `l x t` and `message1.zkp_l` is of size `l`.
-    pub fn step_2(&self, state1: &SecretState<DKGStateStep1<G>>, messages1: &Vec<BroadcastMessage<DKGMessageStep1<G>>>) -> Result<Vec<Message<DKGMessageStep2<G>>>, DKGError> {
+    pub fn step_2(&self, state1: &SecretState<DKGStateStep1<G>>, messages1: &Vec<BroadcastMessage<DKGMessageStep1<G>>>) -> Result<Vec<Message<DKGMessageStep2<G>>>, &'static str> {
         let l = self.pub_data.l;
         let t = self.pub_data.t;
         let n = self.pub_data.n;
@@ -143,7 +128,7 @@ impl<G: Group> DKGProtocol<G> {
 
         // Figure 1, round 1, step 5: check ZKPs of other trustees
         assert_eq!(messages1.len(), n);
-        let mut failing_trustees: Vec<usize> = vec![];
+        let mut successful = true;
         for i in 0..n {
             if i == self.trustee_index {
                 continue;
@@ -158,21 +143,16 @@ impl<G: Group> DKGProtocol<G> {
             assert_eq!(payload.phi_lt.len(), l);
             assert_eq!(payload.zkp_l.len(), l);
 
-            let mut successful = true;
             for r in 0..l {
                 let mut ctx_ir = ctx_i.clone();
                 ctx_ir.append(&mut r.to_le_bytes().to_vec());
                 assert_eq!(payload.phi_lt[r].len(), t);
                 successful = successful && zkp.verify(&payload.phi_lt[r][0], &payload.zkp_l[r].0, &payload.zkp_l[r].1, &ctx_ir);
             }
-
-            if !successful {
-                failing_trustees.push(i);
-            }
         }
 
-        if !failing_trustees.is_empty() {
-            return Err(DKGError::VerificationFailed(failing_trustees));
+        if !successful {
+            return Err("invalid data from trustee(s)");
         }
 
         // Figure 1, round 2, step 1: evaluate polynomial for each trustee. Note that the paper indexes the other trustees with l, while we here continue to use i.
@@ -208,7 +188,7 @@ impl<G: Group> DKGProtocol<G> {
         state1: &SecretState<DKGStateStep1<G>>,
         messages1: &Vec<BroadcastMessage<DKGMessageStep1<G>>>,
         messages2: &Vec<Message<DKGMessageStep2<G>>>,
-    ) -> Result<DKGResult<G>, DKGError> {
+    ) -> Result<DKGResult<G>, &'static str> {
         let l = self.pub_data.l;
         let t = self.pub_data.t;
         let n = self.pub_data.n;
@@ -216,7 +196,7 @@ impl<G: Group> DKGProtocol<G> {
         // Figure 1, round 2, step 2: verify shares of other trustees
         assert_eq!(messages1.len(), n);
         assert_eq!(messages2.len(), n - 1);
-        let mut failing_trustees: Vec<usize> = vec![];
+        let mut successful = true;
         for i in 0..n {
             if i == self.trustee_index {
                 continue;
@@ -233,7 +213,6 @@ impl<G: Group> DKGProtocol<G> {
             assert_eq!(message2.payload.f_l.len(), l);
             assert_eq!(message2.receiver[0], self.trustee_index);
 
-            let mut successful = true;
             for r in 0..l {
                 let left = G::basepoint() * &message2.payload.f_l[r]; // g to the r-th polynomial of trustee i evaluated at my point (trustee+1).
                 let mut right = G::identity();
@@ -249,14 +228,10 @@ impl<G: Group> DKGProtocol<G> {
                 }
                 successful = successful && (left == right);
             }
-
-            if !successful {
-                failing_trustees.push(i);
-            }
         }
 
-        if !failing_trustees.is_empty() {
-            return Err(DKGError::VerificationFailed(failing_trustees));
+        if !successful {
+            return Err("invalid data from trustees");
         }
 
         // Figure 1, round 2, step 3: calculate the secret key
