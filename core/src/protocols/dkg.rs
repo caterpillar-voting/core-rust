@@ -262,10 +262,9 @@ mod tests {
     use crate::foundation::group::ristretto::RistrettoGroup;
     use crate::foundation::math::lagrange_coefficients;
     use crate::protocols::_test_utils::{assert_panics_with, extend, mutate_inner, none, shorten, split_by_receiver};
-    use crate::protocols::dkg::{DKGMessageStep1, DKGMessageStep2, DKGProtocol, DKGPubData};
+    use crate::protocols::dkg::{DKGMessageStep1, DKGMessageStep2, DKGProtocol};
     use crate::protocols::{BroadcastMessage, Message};
     use rand::thread_rng;
-    use std::marker::PhantomData;
 
     type G = RistrettoGroup;
     fn construct_protocol(n: usize, t: usize, l: usize) -> Vec<DKGProtocol<G>> {
