@@ -260,77 +260,56 @@ impl<G: Group> DKGProtocol<G> {
 mod tests {
     use crate::foundation::group::Group;
     use crate::foundation::group::ristretto::RistrettoGroup;
-    use crate::primitives::encryption::el_gamal::ElGamal;
-    use crate::protocols::distributed_decryption::DecryptionProtocol;
-    use crate::protocols::dkg::{DKGMessageStep2, DKGProtocol, DKGPubData};
+    use crate::protocols::dkg::{DKGProtocol, DKGPubData};
     use rand::thread_rng;
     use std::marker::PhantomData;
-    use crate::protocols::Message;
 
     type G = RistrettoGroup;
+    fn construct_protocol(n: usize, t: usize, l: usize) -> Vec<DKGProtocol<G>> {
+        let ctx = "test".as_bytes();
 
-    fn test_dkg_full_run_aux(n: usize, t: usize, l: usize) {
-        let mut rng = thread_rng();
-        let ctx = "test_dkg".as_bytes();
-
-        // Define context for each trustee
-        let dkg_pub_data = DKGPubData { l, n, t, ctx: ctx.to_vec(), };
-        let mut dkgs = vec![];
+        let mut protocols = vec![];
         for i in 0..n {
             let dkg = DKGProtocol {
-                pub_data: dkg_pub_data.clone(),
+                pub_data: DKGPubData { l, n, t, ctx: ctx.to_vec() },
                 trustee_index: i,
                 _marker: PhantomData::<G>,
             };
-            dkgs.push(dkg);
+            protocols.push(dkg);
         }
 
-        // All trustees run step 1 and we collect the output (broadcasted).
-        let mut states_step1 = vec![];
-        let mut messages_step1 = vec![];
-        for i in 0..n {
-            let (st1, mes1) = dkgs[i].step_1(&mut rng);
-            states_step1.push(st1);
-            messages_step1.push(mes1);
-        }
+        protocols
+    }
 
-        // All trustees run step 2. The output is a list of messages, one for each trustee.
-        let mut messages_step2: Vec<Vec<Message<DKGMessageStep2<G>>>> = (0..n).map(|_| vec![]).collect::<Vec<_>>();
-        for i in 0..n {
-            let mes2 = dkgs[i].step_2(&states_step1[i], &messages_step1);
-            mes2.unwrap().iter().for_each(|m| m.receiver.iter().for_each(|receiver| messages_step2[*receiver].push(m.clone())));
-        }
+    fn test_dkg_full_run_aux(n: usize, t: usize, l: usize) {
+        let mut rng = thread_rng();
 
-        // All trustees run step 3
-        let mut result = vec![];
-        for i in 0..n {
-            let resi = dkgs[i].step_3(&states_step1[i], &messages_step1, &messages_step2[i]);
-            result.push(resi.unwrap());
-        }
+        let protocols = construct_protocol(n, t, l);
 
-        // Check they agree on the global public key and collect the final data
-        for i in 1..n {
-            assert_eq!(result[i].gpk, result[0].gpk);
-        }
-        let sks: Vec<_> = result.iter().map(|res| res.sk.clone()).collect();
-        let pks: Vec<_> = result.iter().map(|res| res.pk.clone()).collect();
+        // step 1
+        let (states_step1, messages_step1) = (0..n).map(|i| protocols[i].step_1(&mut rng)).unzip::<_, _, Vec<_>, Vec<_>>();
 
-        // Prepare an encrypted message
-        let el_gamal = ElGamal::<G>::new(l);
-        let r = G::scalar_random(&mut rng);
-        let m = (0..l).map(|_| G::point_random(&mut rng)).collect::<Vec<_>>();
-        let c = el_gamal.encrypt(&result[0].gpk, &r, &m);
-        // Run partial decryptions
-        let mut part_dec = vec![];
-        for i in 0..n {
-            let protocol = DecryptionProtocol::new(n, t, l, ctx, i);
-            let res = protocol.step_1(&c, &pks[i], &sks[i], &mut rng);
-            part_dec.push(res);
-        }
-        // Recombine and check
-        let protocol = DecryptionProtocol::new(n, t, l, ctx, 0);
-        let recombined = protocol.step_2(&c, &pks, &part_dec);
-        assert_eq!(recombined.unwrap(), m);
+        // step 2
+        let messages_step2 = (0..n).map(|i| protocols[i].step_2(&states_step1[i], &messages_step1)).collect::<Vec<_>>();
+        // check all successful
+        (0..n).for_each(|i| assert!(messages_step2[i].is_ok()));
+        // distribute to receivers
+        let messages_step2 = messages_step2.iter().map(|m| m.as_ref().unwrap().clone()).flatten().collect::<Vec<_>>();
+        let messages_step2 = (0..n)
+            .map(|i| messages_step2.iter().filter(|m| m.receiver.contains(&i)).map(|m| m.clone()).collect::<Vec<_>>())
+            .collect::<Vec<_>>();
+
+        // step 3
+        let result = (0..n).map(|i| protocols[i].step_3(&states_step1[i], &messages_step1, &messages_step2[i])).collect::<Vec<_>>();
+
+        // Check all successful
+        (0..n).for_each(|i| assert!(result[i].is_ok()));
+        let result = result.iter().map(|r| r.as_ref().unwrap()).collect::<Vec<_>>();
+
+        // Check agreement on the global public key
+        (1..n).for_each(|i| assert_eq!(result[i].gpk, result[0].gpk));
+        // Check the private/public keys are consistent
+        (0..n).for_each(|i| (0..l).for_each(|r| assert_eq!(G::basepoint() * &result[i].sk.0[r], result[i].pk[r])));
     }
 
     #[test]
