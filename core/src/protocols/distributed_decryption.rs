@@ -8,13 +8,6 @@ use crate::protocols::BroadcastMessage;
 use rand_core::{CryptoRng, RngCore};
 use std::marker::PhantomData;
 
-#[allow(dead_code)]
-pub struct DistributedDecryptionStep1<G: Group> {
-    pd_l: Vec<G::Point>,                // the partial decryption of the l entries of multi-recipient ElGamal. len(pd_l) = l
-    zkp_l: Vec<(G::Scalar, G::Scalar)>, // zkp that one knows the secret key used to decrypt. len(zkp_l) = l
-}
-
-#[derive(Clone)]
 pub struct DistributedDecryptionPubData {
     l: usize,     // width of the multi-ElGamal
     n: usize,     // number of trustees
@@ -28,10 +21,16 @@ pub struct DecryptionProtocol<G: Group> {
     _marker: PhantomData<G>,
 }
 
+pub struct DistributedDecryptionStep1<G: Group> {
+    pd_l: Vec<G::Point>,                // the partial decryption of the l entries of multi-recipient ElGamal. len(pd_l) = l
+    zkp_l: Vec<(G::Scalar, G::Scalar)>, // zkp that one knows the secret key used to decrypt. len(zkp_l) = l
+}
+
 impl<G: Group> DecryptionProtocol<G> {
     pub fn new(trustees_count: usize, trustee_threshold: usize, length: usize, ctx: &[u8], trustee_index: usize) -> Self {
         let ctx = ctx.to_vec();
         assert!(trustee_threshold < trustees_count);
+        assert!(trustee_index < trustees_count);
         Self {
             pub_data: DistributedDecryptionPubData {
                 l: length,
@@ -68,8 +67,6 @@ impl<G: Group> DecryptionProtocol<G> {
 
                 (d, pi)
             })
-            .collect::<Vec<_>>()
-            .into_iter()
             .unzip();
 
         BroadcastMessage {
@@ -234,7 +231,7 @@ mod tests {
         // Do partial decryption
         let mut part_dec = do_step_1(n, t, l, ctx, &c, &pks, &sks);
 
-        // fake own ZKP: irrelevant as not checked
+        // Fake own ZKP: irrelevant as not checked
         part_dec[0].payload.zkp_l[0].1 = G::scalar_random(&mut thread_rng());
         let protocol = DecryptionProtocol::<G>::new(n, t, l, ctx, 0);
         assert!(protocol.step_2(&c, &pks, &part_dec).is_ok());

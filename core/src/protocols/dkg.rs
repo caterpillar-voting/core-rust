@@ -62,6 +62,7 @@ impl<G: Group> DKGProtocol<G> {
     pub fn new(trustees_count: usize, trustee_threshold: usize, length: usize, ctx: &[u8], trustee_index: usize) -> Self {
         let ctx = ctx.to_vec();
         assert!(trustee_threshold < trustees_count);
+        assert!(trustee_index < trustees_count);
         Self {
             pub_data: DKGPubData {
                 l: length,
