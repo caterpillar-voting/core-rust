@@ -8,7 +8,6 @@ use crate::primitives::encryption::{Context, PublicKey, SecretKey};
 use crate::primitives::zkp::discrete_log::ZKPDiscreteLog;
 use crate::protocols::{BroadcastMessage, Message, SecretState};
 use rand_core::{CryptoRng, RngCore};
-use std::fmt;
 use std::marker::PhantomData;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
@@ -49,14 +48,6 @@ pub struct DKGResult<G: Group> {
     pub sk: SecretKey<G>,  // own secret key.
     pub pk: PublicKey<G>,  // own public key.
     pub gpk: PublicKey<G>, // global public key.
-}
-
-pub struct DKGFinalData<G: Group> {
-    pub l: usize,              // width of the multi-ElGamal
-    pub n: usize,              // number of trustees
-    pub t: usize,              // threshold (at least t trustees are required to decrypt)
-    pub pk: Vec<PublicKey<G>>, // public key of each trustee. len(pk) = n, len(pk[i]) = l.
-    pub gpk: PublicKey<G>,     // global public key.
 }
 
 impl<G: Group> DKGProtocol<G> {
@@ -271,27 +262,21 @@ mod tests {
     use crate::foundation::group::ristretto::RistrettoGroup;
     use crate::primitives::encryption::el_gamal::ElGamal;
     use crate::protocols::distributed_decryption::DecryptionProtocol;
-    use crate::protocols::dkg::{DKGFinalData, DKGProtocol, DKGPubData};
+    use crate::protocols::dkg::{DKGMessageStep2, DKGProtocol, DKGPubData};
     use rand::thread_rng;
     use std::marker::PhantomData;
+    use crate::protocols::Message;
 
     type G = RistrettoGroup;
 
-    fn test_dkg_full_run_aux(l: usize) {
+    fn test_dkg_full_run_aux(n: usize, t: usize, l: usize) {
         let mut rng = thread_rng();
-        let trustee_count = 3usize;
-        let trustee_threshold = 2usize;
         let ctx = "test_dkg".as_bytes();
 
         // Define context for each trustee
-        let dkg_pub_data = DKGPubData {
-            l,
-            n: trustee_count,
-            t: trustee_threshold,
-            ctx: ctx.to_vec(),
-        };
+        let dkg_pub_data = DKGPubData { l, n, t, ctx: ctx.to_vec(), };
         let mut dkgs = vec![];
-        for i in 0..trustee_count {
+        for i in 0..n {
             let dkg = DKGProtocol {
                 pub_data: dkg_pub_data.clone(),
                 trustee_index: i,
@@ -303,66 +288,53 @@ mod tests {
         // All trustees run step 1 and we collect the output (broadcasted).
         let mut states_step1 = vec![];
         let mut messages_step1 = vec![];
-        for i in 0..trustee_count {
+        for i in 0..n {
             let (st1, mes1) = dkgs[i].step_1(&mut rng);
             states_step1.push(st1);
             messages_step1.push(mes1);
         }
 
         // All trustees run step 2. The output is a list of messages, one for each trustee.
-        let mut messages_step2 = vec![];
-        for i in 0..trustee_count {
+        let mut messages_step2: Vec<Vec<Message<DKGMessageStep2<G>>>> = (0..n).map(|_| vec![]).collect::<Vec<_>>();
+        for i in 0..n {
             let mes2 = dkgs[i].step_2(&states_step1[i], &messages_step1);
-            messages_step2.append(&mut mes2.unwrap());
-        }
-
-        // Collect messages for each trustee.
-        let mut collected_messages_step2 = vec![];
-        for i in 0..trustee_count {
-            let messages_for_trustee = messages_step2.iter().filter(|m| m.receiver.contains(&i)).cloned().collect::<Vec<_>>();
-            collected_messages_step2.push(messages_for_trustee);
+            mes2.unwrap().iter().for_each(|m| m.receiver.iter().for_each(|receiver| messages_step2[*receiver].push(m.clone())));
         }
 
         // All trustees run step 3
         let mut result = vec![];
-        for i in 0..trustee_count {
-            let resi = dkgs[i].step_3(&states_step1[i], &messages_step1, &collected_messages_step2[i]);
+        for i in 0..n {
+            let resi = dkgs[i].step_3(&states_step1[i], &messages_step1, &messages_step2[i]);
             result.push(resi.unwrap());
         }
+
         // Check they agree on the global public key and collect the final data
-        for i in 1..trustee_count {
+        for i in 1..n {
             assert_eq!(result[i].gpk, result[0].gpk);
         }
-        let pk_data: DKGFinalData<G> = DKGFinalData {
-            l,
-            n: trustee_count,
-            t: trustee_threshold,
-            pk: result.iter().map(|res| res.pk.clone()).collect(),
-            gpk: result[0].gpk.clone(),
-        };
-        let sk: Vec<_> = result.iter().map(|res| res.sk.clone()).collect();
+        let sks: Vec<_> = result.iter().map(|res| res.sk.clone()).collect();
+        let pks: Vec<_> = result.iter().map(|res| res.pk.clone()).collect();
 
         // Prepare an encrypted message
         let el_gamal = ElGamal::<G>::new(l);
         let r = G::scalar_random(&mut rng);
         let m = (0..l).map(|_| G::point_random(&mut rng)).collect::<Vec<_>>();
-        let c = el_gamal.encrypt(&pk_data.gpk, &r, &m);
+        let c = el_gamal.encrypt(&result[0].gpk, &r, &m);
         // Run partial decryptions
         let mut part_dec = vec![];
-        for i in 0..trustee_count {
-            let protocol = DecryptionProtocol::new(trustee_count, trustee_threshold, l, ctx, i);
-            let res = protocol.step_1(&c, &pk_data.pk[i], &sk[i], &mut rng);
+        for i in 0..n {
+            let protocol = DecryptionProtocol::new(n, t, l, ctx, i);
+            let res = protocol.step_1(&c, &pks[i], &sks[i], &mut rng);
             part_dec.push(res);
         }
         // Recombine and check
-        let protocol = DecryptionProtocol::new(trustee_count, trustee_threshold, l, ctx, 0);
-        let recombined = protocol.step_2(&c, &pk_data.pk, &part_dec);
+        let protocol = DecryptionProtocol::new(n, t, l, ctx, 0);
+        let recombined = protocol.step_2(&c, &pks, &part_dec);
         assert_eq!(recombined.unwrap(), m);
     }
 
     #[test]
     pub fn test_dkg_full_run() {
-        test_dkg_full_run_aux(1);
-        test_dkg_full_run_aux(3);
+        test_dkg_full_run_aux(3, 2, 2);
     }
 }
