@@ -17,5 +17,6 @@ pub struct Message<P> {
 #[derive(Clone, Debug, PartialEq, Zeroize, ZeroizeOnDrop)]
 pub struct SecretState<P: AssertZeroize>(pub P);
 
-mod distributed_decryption;
+mod _test_utils;
+pub mod distributed_decryption;
 pub mod dkg;

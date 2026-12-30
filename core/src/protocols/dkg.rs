@@ -3,6 +3,7 @@
 // WARNING: the "value" at which we evaluate the polynomials is i+1, where i is the trustee number. Evaluation at 0 is reserved for the global public key.
 
 use crate::foundation::group::Group;
+use crate::foundation::math::polynomial_evaluation;
 use crate::primitives::encryption::{Context, PublicKey, SecretKey};
 use crate::primitives::zkp::discrete_log::ZKPDiscreteLog;
 use crate::protocols::{BroadcastMessage, Message, SecretState};
@@ -57,20 +58,11 @@ pub struct DKGFinalData<G: Group> {
     pub gpk: PublicKey<G>,     // global public key.
 }
 
-// Horner scheme for polynomial evaluation.
-fn pol_eval<G: Group>(pol: &[G::Scalar], x: &G::Scalar) -> G::Scalar {
-    let t = pol.len();
-    let mut res = pol[t - 1].clone();
-    for i in (0..(t - 1)).rev() {
-        res = res * &x + &pol[i];
-    }
-    res
-}
-
 impl<G: Group> DKGProtocol<G> {
     pub fn new(trustees_count: usize, trustee_threshold: usize, length: usize, ctx: &[u8], trustee_index: usize) -> Self {
         let ctx = ctx.to_vec();
         assert!(trustee_threshold < trustees_count);
+        assert!(trustee_index < trustees_count);
         Self {
             pub_data: DKGPubData {
                 l: length,
@@ -157,7 +149,7 @@ impl<G: Group> DKGProtocol<G> {
             let i_plus_one = G::Scalar::from((i + 1) as u64);
             let message = Message {
                 payload: DKGMessageStep2 {
-                    f_l: (0..l).map(|r| pol_eval::<G>(&*state1.0.a_lt[r], &i_plus_one)).collect::<Vec<_>>(),
+                    f_l: (0..l).map(|r| polynomial_evaluation::<G>(&*state1.0.a_lt[r], &i_plus_one)).collect::<Vec<_>>(),
                 },
                 sender: self.trustee_index,
                 receiver: vec![i],
@@ -222,7 +214,7 @@ impl<G: Group> DKGProtocol<G> {
                 let mut sk_r = G::Scalar::from(0u64);
                 for i in 0..n {
                     if i == self.trustee_index {
-                        sk_r = sk_r + &pol_eval::<G>(&*state1.0.a_lt[r], &G::Scalar::from((i + 1) as u64));
+                        sk_r = sk_r + &polynomial_evaluation::<G>(&*state1.0.a_lt[r], &G::Scalar::from((i + 1) as u64));
                     } else {
                         let i_index = if i > self.trustee_index { i - 1 } else { i };
                         let message2 = &messages2[i_index];
@@ -260,7 +252,7 @@ mod tests {
     use crate::foundation::group::Group;
     use crate::foundation::group::ristretto::RistrettoGroup;
     use crate::primitives::encryption::el_gamal::ElGamal;
-    use crate::protocols::distributed_decryption::{collect_partial_dec, partial_decrypt};
+    use crate::protocols::distributed_decryption::DecryptionProtocol;
     use crate::protocols::dkg::{DKGFinalData, DKGProtocol, DKGPubData};
     use rand::thread_rng;
     use std::marker::PhantomData;
@@ -340,12 +332,14 @@ mod tests {
         // Run partial decryptions
         let mut part_dec = vec![];
         for i in 0..trustee_count {
-            let res = partial_decrypt(&sk[i], i, &pk_data, &c, ctx, &mut rng);
+            let protocol = DecryptionProtocol::new(trustee_count, trustee_threshold, l, ctx, i);
+            let res = protocol.step_1(&c, &pk_data.pk[i], &sk[i], &mut rng);
             part_dec.push(res);
         }
         // Recombine and check
-        let recombined = collect_partial_dec(&pk_data, &c, &part_dec, ctx);
-        assert_eq!(recombined, m);
+        let protocol = DecryptionProtocol::new(trustee_count, trustee_threshold, l, ctx, 0);
+        let recombined = protocol.step_2(&c, &pk_data.pk, &part_dec);
+        assert_eq!(recombined.unwrap(), m);
     }
 
     #[test]

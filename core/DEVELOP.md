@@ -57,9 +57,11 @@ interface:
 
 minor technical:
 - when to implement which default traits? is there any harm in doing so?
-- add convenience Add/Mul; also MultiAdd (in particular, for M-R-ElGamal); but does this not hide important details about allocation/copy/clone?
-- mul by basepoint separate overload for optimizations; use separate type? use if/else in mul overload?
-- Remove Clone/Default in group; or can group/point/scalar architecture to avoid this ugly clone?
+- remove Clone/Default in group; or how to architect group/point/scalar to avoid this ugly clone?
+- Group/Scalar:
+  - add convenience Add/Mul; also MultiAdd (in particular, for M-R-ElGamal); but does this not hide important details about allocation/copy/clone?
+  - mul by basepoint separate overload for optimizations; use separate type? use if/else in mul overload?
+  - add static zero and one?
 - get_challenge required to be stateless (in contrast to ScalarMessageEncoder.decoder); is this a problem?
 - ZKP prove: pass `&mut ctxt` to avoid copies in get_challenge?
 
