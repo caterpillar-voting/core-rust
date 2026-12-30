@@ -181,7 +181,7 @@ mod tests {
     }
 
     #[test]
-    pub fn run_normal() {
+    fn run_normal() {
         let (n, t, l) = (3, 2, 2);
         let (gpk, pks, sks) = emulate_dkg(n, t, l);
         let (m, c) = create_encryption(gpk);
@@ -200,28 +200,52 @@ mod tests {
     }
 
     #[test]
-    pub fn invalid_zkp_is_detected() {
+    fn invalid_zkp_is_detected() {
         let (n, t, l) = (3, 2, 2);
         let (gpk, pks, sks) = emulate_dkg(n, t, l);
         let (_, c) = create_encryption(gpk);
         let protocols = create_protocols(n, t, l);
 
         let mut messages1 = (0..n).map(|i| protocols[i].step_1(&c, &pks[i], &sks[i], &mut thread_rng())).collect::<Vec<_>>();
+        messages1.remove(2);
 
-        // Fake own ZKP: irrelevant as not checked
+        // Wrong own ZKP: irrelevant as not checked
         messages1[0].payload.zkp_l[0].1 = G::scalar_random(&mut thread_rng());
         assert!(protocols[0].step_2(&c, &pks, &messages1).is_ok());
 
-        // Fake other ZKP
+        // Change ZKP
+        let original = messages1[0].payload.clone();
+        messages1[1].payload.zkp_l[0].0 = G::scalar_random(&mut thread_rng());
+        assert!(protocols[0].step_2(&c, &pks, &messages1).is_err());
+
+        messages1[1].payload = original.clone();
         messages1[1].payload.zkp_l[0].1 = G::scalar_random(&mut thread_rng());
+        assert!(protocols[0].step_2(&c, &pks, &messages1).is_err());
+
+        messages1[1].payload = original.clone();
+        messages1[1].payload.pd_l[0] = G::point_random(&mut thread_rng());
+        assert!(protocols[0].step_2(&c, &pks, &messages1).is_err());
+
+        // context contains sender
+        messages1[1].payload = original.clone();
+        messages1[1].sender = 2;
+        assert!(protocols[0].step_2(&c, &pks, &messages1).is_err());
+        messages1[1].sender = 1;
+
+        // context considers order
+        messages1[1].payload.pd_l[0] = original.pd_l[1];
+        messages1[1].payload.pd_l[1] = original.pd_l[0];
+        messages1[1].payload.zkp_l[0] = original.zkp_l[1];
+        messages1[1].payload.zkp_l[1] = original.zkp_l[0];
         assert!(protocols[0].step_2(&c, &pks, &messages1).is_err());
     }
 
     #[test]
-    pub fn rejects_malformed_inputs_step_1() {
-        let (n, t, l, ctx) = (3, 2, 2, "test".as_bytes());
+    fn rejects_malformed_inputs_step_1() {
+        let (n, t, l) = (3, 2, 2);
         let (gpk, pks, sks) = emulate_dkg(n, t, l);
         let (_, c) = create_encryption(gpk);
+        let protocols = create_protocols(n, t, l);
 
         // (label, expected panic message, c modifier, pk modifier, sk modifier)
         let cases: Vec<(&str, &str, fn(&Vec<P>) -> Vec<P>, fn(&Vec<P>) -> Vec<P>, fn(&Vec<S>) -> Vec<S>)> = vec![
@@ -234,17 +258,16 @@ mod tests {
         ];
 
         // Check all cases throw
-        let protocol = DecryptionProtocol::<G>::new(n, t, l, ctx, 0);
         for (label, expected, mutate_c, mutate_pk, mutate_sk) in cases {
             assert_panics_with(label, expected, || {
-                protocol.step_1(&mutate_c(&c), &(mutate_pk(&pks[0])), &SecretKey(mutate_sk(&sks[0].0)), &mut thread_rng());
+                protocols[0].step_1(&mutate_c(&c), &(mutate_pk(&pks[0])), &SecretKey(mutate_sk(&sks[0].0)), &mut thread_rng());
             });
         }
     }
 
     #[test]
-    pub fn rejects_malformed_inputs_step_2() {
-        let (n, t, l, ctx) = (3, 2, 2, "test".as_bytes());
+    fn rejects_malformed_inputs_step_2() {
+        let (n, t, l) = (3, 2, 2);
         let (gpk, pks, sks) = emulate_dkg(n, t, l);
         let (_, c) = create_encryption(gpk);
         let protocols = create_protocols(n, t, l);
@@ -263,8 +286,8 @@ mod tests {
             ("pks too short", "public keys must have n entries", none, shorten, none),
             ("pks too long", "public keys must have n entries", none, extend, none),
             ("too few messages", "at least t messages are required", none, none, |m| m[..1].to_vec()), // single message which is below threshold
-            ("pks[1] too short", "public key of sender must have l entries", none, |pk| mutate_inner(pk, |p| *p = shorten(&p)), none),
-            ("pks[1] too long", "public key of sender must have l entries", none, |pk| mutate_inner(pk, |p| *p = extend(&p)), none),
+            ("pks[0] too short", "public key of sender must have l entries", none, |pk| mutate_inner(pk, |p| *p = shorten(&p)), none),
+            ("pks[0] too long", "public key of sender must have l entries", none, |pk| mutate_inner(pk, |p| *p = extend(&p)), none),
             ("pd_l too short", "partial decryptions must have l entries", none, none, |m| {
                 mutate_inner(m, |x| x.payload.pd_l = shorten(&x.payload.pd_l))
             }),
