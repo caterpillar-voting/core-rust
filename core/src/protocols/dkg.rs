@@ -326,16 +326,33 @@ mod tests {
     #[test]
     pub fn invalid_zkp_is_detected_step_2() {
 
-    }
 
-    #[test]
-    pub fn invalid_zkp_is_detected_step_3() {
 
     }
 
     #[test]
-    pub fn rejects_malformed_inputs_step_1() {
+    pub fn invalid_commitment_is_detected_step_3() {
+        let (n, t, l) = (3, 2, 2);
+        let mut rng = thread_rng();
+        let protocols = construct_protocol(n, t, l);
 
+        // step 1
+        let (states1, messages1) = (0..n).map(|i| protocols[i].step_1(&mut rng)).unzip::<_, _, Vec<_>, Vec<_>>();
+
+        // step 2
+        let messages2 = (0..n).map(|i| protocols[i].step_2(&states1[i], &messages1)).collect::<Vec<_>>();
+        let messages2 = &mut messages2.iter().map(|m| m.as_ref().unwrap().clone()).flatten().collect::<Vec<_>>();
+        let mut messages2 = messages2.iter().filter(|m| m.receiver.contains(&0)).map(|m| m.clone()).collect::<Vec<_>>();
+
+        // invalid opening is detected
+        let original = messages2[1].clone();
+        messages2[1].payload.f_l[0] = G::scalar_random(&mut rng);
+        assert!(protocols[0].step_3(&states1[0], &messages1, &messages2).is_err());
+
+        // reordered commitment is detected
+        messages2[1] = original;
+        messages2[1].payload.f_l.swap(0,1);
+        assert!(protocols[0].step_3(&states1[0], &messages1, &messages2).is_err());
     }
 
     #[test]
