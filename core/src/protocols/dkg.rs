@@ -322,12 +322,41 @@ mod tests {
             assert_eq!(G::basepoint() * &recovered, result[0].gpk[r]);
         }
     }
-
     #[test]
     pub fn invalid_zkp_is_detected_step_2() {
+        let (n, t, l) = (3, 2, 2);
+        let mut rng = thread_rng();
+        let protocols = construct_protocol(n, t, l);
+        let (states1, mut messages1) = (0..n).map(|i| protocols[i].step_1(&mut rng)).unzip::<_, _, Vec<_>, Vec<_>>();
 
+        // Wrong own ZKP: irrelevant as not checked
+        messages1[0].payload.zkp_l[0].1 = G::scalar_random(&mut rng);
+        assert!(protocols[0].step_2(&states1[0], &messages1).is_ok());
 
+        // Change ZKP
+        let original = messages1[1].payload.clone();
+        messages1[1].payload.zkp_l[0].0 = G::scalar_random(&mut rng);
+        assert!(protocols[0].step_2(&states1[0], &messages1).is_err());
 
+        messages1[1].payload = original.clone();
+        messages1[1].payload.zkp_l[0].1 = G::scalar_random(&mut rng);
+        assert!(protocols[0].step_2(&states1[0], &messages1).is_err());
+
+        // Change the committed constant coefficient
+        messages1[1].payload = original.clone();
+        messages1[1].payload.phi_lt[0][0] = G::point_random(&mut rng);
+        assert!(protocols[0].step_2(&states1[0], &messages1).is_err());
+
+        // context contains sender: a valid payload of trustee 2 is rejected when sent as trustee 1
+        messages1[1].payload = original.clone();
+        messages1[1].payload = messages1[2].payload.clone();
+        assert!(protocols[0].step_2(&states1[0], &messages1).is_err());
+
+        // context considers order: swapping the entries (commitment and ZKP) of r = 0 and r = 1 is detected
+        messages1[1].payload = original.clone();
+        messages1[1].payload.phi_lt.swap(0, 1);
+        messages1[1].payload.zkp_l.swap(0, 1);
+        assert!(protocols[0].step_2(&states1[0], &messages1).is_err());
     }
 
     #[test]
@@ -351,7 +380,7 @@ mod tests {
 
         // reordered commitment is detected
         messages2[1] = original;
-        messages2[1].payload.f_l.swap(0,1);
+        messages2[1].payload.f_l.swap(0, 1);
         assert!(protocols[0].step_3(&states1[0], &messages1, &messages2).is_err());
     }
 
