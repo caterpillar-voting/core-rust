@@ -21,6 +21,7 @@ pub struct DecryptionProtocol<G: Group> {
     _marker: PhantomData<G>,
 }
 
+#[derive(Debug, Clone)]
 pub struct DistributedDecryptionStep1<G: Group> {
     pd_l: Vec<G::Point>,                // the partial decryption of the l entries of multi-recipient ElGamal. len(pd_l) = l
     zkp_l: Vec<(G::Scalar, G::Scalar)>, // zkp that one knows the secret key used to decrypt. len(zkp_l) = l
@@ -85,8 +86,8 @@ impl<G: Group> DecryptionProtocol<G> {
         let l = self.pub_data.l;
         let n = self.pub_data.n;
         let t = self.pub_data.t;
-        assert_eq!(c.len(), l + 1);
-        assert_eq!(pks.len(), n);
+        assert_eq!(c.len(), l + 1, "ciphertext must have l+1 entries");
+        assert_eq!(pks.len(), n, "public keys must have n entries");
 
         assert!(messages1.len() >= t, "insufficient messages");
         let trustees = messages1.iter().map(|p| G::Scalar::from((1 + p.sender) as u64)).collect::<Vec<_>>();
@@ -100,9 +101,9 @@ impl<G: Group> DecryptionProtocol<G> {
                 continue;
             }
 
-            assert_eq!(message1.payload.pd_l.len(), l);
-            assert_eq!(message1.payload.zkp_l.len(), l);
-            assert_eq!(pks[message1.sender].len(), l);
+            assert_eq!(message1.payload.pd_l.len(), l, "partial decryptions must have l entries");
+            assert_eq!(message1.payload.zkp_l.len(), l, "zkps must have l entries");
+            assert_eq!(pks[message1.sender].len(), l, "public key of sender must have l entries");
 
             let mut ctx_i = self.pub_data.ctx.to_vec();
             ctx_i.append(&mut message1.sender.to_le_bytes().to_vec());
@@ -245,7 +246,7 @@ mod tests {
     }
 
     #[test]
-    pub fn rejects_malformed_inputs() {
+    pub fn rejects_malformed_inputs_step_1() {
         let (n, t, l, ctx) = (3, 2, 2, "test".as_bytes());
         let (gpk, pks, sks) = emulate_dkg(n, t, l);
         let (_, c) = emulate_encryption(gpk);
@@ -267,6 +268,50 @@ mod tests {
         for (label, expected, c, pk, sk) in cases {
             assert_panics_with(label, expected, || {
                 protocol.step_1(&c, &pk, &SecretKey(sk), &mut thread_rng());
+            });
+        }
+    }
+    #[test]
+    pub fn rejects_malformed_inputs_step_2() {
+        type M = BroadcastMessage<DistributedDecryptionStep1<G>>;
+
+        let (n, t, l, ctx) = (3, 2, 2, "test".as_bytes());
+        let (gpk, pks, sks) = emulate_dkg(n, t, l);
+        let (_, c) = emulate_encryption(gpk);
+        let messages1 = do_step_1(n, t, l, ctx, &c, &pks, &sks);
+
+        let with_msgs = |mutate: &dyn Fn(&mut Vec<M>)| {
+            let mut msgs = messages1.clone();
+            mutate(&mut msgs);
+            msgs
+        };
+        let with_pks = |mutate: &dyn Fn(&mut Vec<PublicKey<G>>)| {
+            let mut pks = pks.clone();
+            mutate(&mut pks);
+            pks
+        };
+
+        // The protocol runs as trustee 0, so messages of trustee 1 and 2 are verified (own message is skipped).
+        // (label, expected panic message, c, pks, messages1)
+        let cases: Vec<(&str, &str, Vec<P>, Vec<PublicKey<G>>, Vec<M>)> = vec![
+            ("c too short", "ciphertext must have l+1 entries", shorter(&c), pks.clone(), messages1.clone()),
+            ("c too long", "ciphertext must have l+1 entries", longer(&c), pks.clone(), messages1.clone()),
+            ("pks too short", "public keys must have n entries", c.clone(), shorter(&pks), messages1.clone()),
+            ("pks too long", "public keys must have n entries", c.clone(), longer(&pks), messages1.clone()),
+            ("pks[1] too short", "public key of sender must have l entries", c.clone(), with_pks(&|p| p[1] = shorter(&p[1])), messages1.clone()),
+            ("pks[1] too long", "public key of sender must have l entries", c.clone(), with_pks(&|p| p[1] = longer(&p[1])), messages1.clone()),
+            ("too few messages", "insufficient messages", c.clone(), pks.clone(), with_msgs(&|m| m.truncate(t - 1))),
+            ("pd_l too short", "partial decryptions must have l entries", c.clone(), pks.clone(), with_msgs(&|m| m[1].payload.pd_l = shorter(&m[1].payload.pd_l))),
+            ("pd_l too long", "partial decryptions must have l entries", c.clone(), pks.clone(), with_msgs(&|m| m[1].payload.pd_l = longer(&m[1].payload.pd_l))),
+            ("zkp_l too short", "zkps must have l entries", c.clone(), pks.clone(), with_msgs(&|m| m[1].payload.zkp_l = shorter(&m[1].payload.zkp_l))),
+            ("zkp_l too long", "zkps must have l entries", c.clone(), pks.clone(), with_msgs(&|m| m[1].payload.zkp_l = longer(&m[1].payload.zkp_l))),
+        ];
+
+        // Check all cases throw
+        let protocol = DecryptionProtocol::<G>::new(n, t, l, ctx, 0);
+        for (label, expected, c, pks, messages1) in cases {
+            assert_panics_with(label, expected, || {
+                let _ = protocol.step_2(&c, &pks, &messages1);
             });
         }
     }
