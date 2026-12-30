@@ -19,3 +19,4 @@ pub struct SecretState<P: AssertZeroize>(pub P);
 
 pub mod distributed_decryption;
 pub mod dkg;
+mod _test_utils;

@@ -49,9 +49,9 @@ impl<G: Group> DecryptionProtocol<G> {
     /// Assumes the `pk` and `sk` are both of size `l`
     pub fn step_1<R: RngCore + CryptoRng>(&self, c: &[G::Point], pk: &PublicKey<G>, sk: &SecretKey<G>, rng: &mut R) -> BroadcastMessage<DistributedDecryptionStep1<G>> {
         let l = self.pub_data.l;
-        assert_eq!(c.len(), l + 1);
-        assert_eq!(pk.len(), l);
-        assert_eq!(sk.0.len(), l);
+        assert_eq!(c.len(), l + 1, "ciphertext must have l+1 entries");
+        assert_eq!(pk.len(), l, "public key must have l entries");
+        assert_eq!(sk.0.len(), l, "secret key must have l entries");
 
         let mut ctx_i = self.pub_data.ctx.to_vec();
         ctx_i.append(&mut self.trustee_index.to_le_bytes().to_vec());
@@ -145,6 +145,7 @@ mod tests {
     use crate::protocols::BroadcastMessage;
     use crate::protocols::distributed_decryption::{DecryptionProtocol, DistributedDecryptionStep1};
     use rand::thread_rng;
+    use crate::protocols::_test_utils::{assert_panics_with, longer, shorter};
 
     type G = RistrettoGroup;
     type S = <G as Group>::Scalar;
@@ -241,5 +242,32 @@ mod tests {
         part_dec[1].payload.zkp_l[0].1 = G::scalar_random(&mut thread_rng());
         let protocol = DecryptionProtocol::<G>::new(n, t, l, ctx, 0);
         assert!(protocol.step_2(&c, &pks, &part_dec).is_err());
+    }
+
+    #[test]
+    pub fn rejects_malformed_inputs() {
+        let (n, t, l, ctx) = (3, 2, 2, "test".as_bytes());
+        let (gpk, pks, sks) = emulate_dkg(n, t, l);
+        let (_, c) = emulate_encryption(gpk);
+        let pk = pks[0].clone();
+        let sk = sks[0].0.clone();
+
+        // (label, expected panic message, c, pk, sk)
+        let cases: Vec<(&str, &str, Vec<P>, Vec<P>, Vec<S>)> = vec![
+            ("c too short", "ciphertext must have l+1 entries", shorter(&c), pk.clone(), sk.clone()),
+            ("c too long", "ciphertext must have l+1 entries", longer(&c), pk.clone(), sk.clone()),
+            ("pk too short", "public key must have l entries", c.clone(), shorter(&pk), sk.clone()),
+            ("pk too long", "public key must have l entries", c.clone(), longer(&pk), sk.clone()),
+            ("sk too short", "secret key must have l entries", c.clone(), pk.clone(), shorter(&sk)),
+            ("sk too long", "secret key must have l entries", c.clone(), pk.clone(), longer(&sk)),
+        ];
+
+        // Check all cases throw
+        let protocol = DecryptionProtocol::<G>::new(n, t, l, ctx, 0);
+        for (label, expected, c, pk, sk) in cases {
+            assert_panics_with(label, expected, || {
+                protocol.step_1(&c, &pk, &SecretKey(sk), &mut thread_rng());
+            });
+        }
     }
 }
