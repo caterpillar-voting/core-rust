@@ -1,4 +1,11 @@
+use crate::protocols::Message;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+
+/// Splits `messages` by receiver: entry `i` of the result contains all messages addressed to trustee `i`, in their original order.
+pub fn split_by_receiver<P: Clone>(messages: &[Message<P>]) -> Vec<Vec<Message<P>>> {
+    let n = messages.iter().map(|m| m.receiver.iter().max().unwrap_or(&0)).max().unwrap_or(&0) + 1;
+    (0..n).map(|i| messages.iter().filter(|m| m.receiver.contains(&i)).cloned().collect()).collect()
+}
 
 /// Returns a copy of `v`.
 pub fn none<T: Clone>(v: &T) -> T {

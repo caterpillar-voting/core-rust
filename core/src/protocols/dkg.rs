@@ -8,7 +8,6 @@ use crate::primitives::encryption::{Context, PublicKey, SecretKey};
 use crate::primitives::zkp::discrete_log::ZKPDiscreteLog;
 use crate::protocols::{BroadcastMessage, Message, SecretState};
 use rand_core::{CryptoRng, RngCore};
-use std::fmt;
 use std::marker::PhantomData;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
@@ -29,11 +28,11 @@ pub struct DKGProtocol<G: Group> {
 // Data types for step 1
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct DKGStateStep1<G: Group> {
-    a_lt: Vec<Vec<G::Scalar>>, // the coefficients of the l secret polynomials. len(a_lt) = l, len(a_lt[k]) = t
+    a_lt: Vec<Vec<G::Scalar>>, // the coefficients of the l secret polynomials. len(a_lt) = l, len(a_lt[r]) = t
 }
 #[derive(Clone)]
 pub struct DKGMessageStep1<G: Group> {
-    phi_lt: Vec<Vec<G::Point>>,         // commitments to the secret polynomials. len(phi_lt) = l, len(phi_lt[k]) = t
+    phi_lt: Vec<Vec<G::Point>>,         // commitments to the secret polynomials. len(phi_lt) = l, len(phi_lt[r]) = t
     zkp_l: Vec<(G::Scalar, G::Scalar)>, // zkp that one knows the constant coefficient of the polynomials. len(zkp_l) = l
 }
 // This type serves for messages for a trustee at the end of step 2, and for messages entering step 3.
@@ -51,19 +50,11 @@ pub struct DKGResult<G: Group> {
     pub gpk: PublicKey<G>, // global public key.
 }
 
-pub struct DKGFinalData<G: Group> {
-    pub l: usize,              // width of the multi-ElGamal
-    pub n: usize,              // number of trustees
-    pub t: usize,              // threshold (at least t trustees are required to decrypt)
-    pub pk: Vec<PublicKey<G>>, // public key of each trustee. len(pk) = n, len(pk[i]) = l.
-    pub gpk: PublicKey<G>,     // global public key.
-}
-
 impl<G: Group> DKGProtocol<G> {
     pub fn new(trustees_count: usize, trustee_threshold: usize, length: usize, ctx: &[u8], trustee_index: usize) -> Self {
         let ctx = ctx.to_vec();
-        assert!(trustee_threshold < trustees_count);
-        assert!(trustee_index < trustees_count);
+        assert!(trustee_threshold < trustees_count, "threshold must be smaller than the number of trustees");
+        assert!(trustee_index < trustees_count, "trustee index must be smaller than the number of trustees");
         Self {
             pub_data: DKGPubData {
                 l: length,
@@ -119,7 +110,7 @@ impl<G: Group> DKGProtocol<G> {
         let zkp: ZKPDiscreteLog<G> = ZKPDiscreteLog::default();
 
         // Figure 1, round 1, step 5: check ZKPs of other trustees
-        assert_eq!(messages1.len(), n);
+        assert_eq!(messages1.len(), n, "messages1 must have n entries");
         let mut successful = true;
         for i in 0..n {
             if i == self.trustee_index {
@@ -130,15 +121,15 @@ impl<G: Group> DKGProtocol<G> {
             ctx_i.append(&mut i.to_le_bytes().to_vec());
 
             let message1 = &messages1[i];
-            assert_eq!(message1.sender, i);
+            assert_eq!(message1.sender, i, "messages1 must be ordered by sender");
             let payload = &message1.payload;
-            assert_eq!(payload.phi_lt.len(), l);
-            assert_eq!(payload.zkp_l.len(), l);
+            assert_eq!(payload.phi_lt.len(), l, "phi_lt must have l entries");
+            assert_eq!(payload.zkp_l.len(), l, "zkps must have l entries");
 
             for r in 0..l {
                 let mut ctx_ir = ctx_i.clone();
                 ctx_ir.append(&mut r.to_le_bytes().to_vec());
-                assert_eq!(payload.phi_lt[r].len(), t);
+                assert_eq!(payload.phi_lt[r].len(), t, "phi_lt[r] must have t entries");
                 successful = successful && zkp.verify(&payload.phi_lt[r][0], &payload.zkp_l[r].0, &payload.zkp_l[r].1, &ctx_ir);
             }
         }
@@ -186,8 +177,8 @@ impl<G: Group> DKGProtocol<G> {
         let n = self.pub_data.n;
 
         // Figure 1, round 2, step 2: verify shares of other trustees
-        assert_eq!(messages1.len(), n);
-        assert_eq!(messages2.len(), n - 1);
+        assert_eq!(messages1.len(), n, "messages1 must have n entries");
+        assert_eq!(messages2.len(), n - 1, "messages2 must have n-1 entries");
         let mut successful = true;
         for i in 0..n {
             if i == self.trustee_index {
@@ -195,15 +186,15 @@ impl<G: Group> DKGProtocol<G> {
             }
 
             let message1 = &messages1[i];
-            assert_eq!(message1.sender, i);
-            assert_eq!(message1.payload.phi_lt.len(), l);
-            assert_eq!(message1.payload.zkp_l.len(), l);
+            assert_eq!(message1.sender, i, "messages1 must be ordered by sender");
+            assert_eq!(message1.payload.phi_lt.len(), l, "phi_lt must have l entries");
+            assert_eq!(message1.payload.zkp_l.len(), l, "zkps must have l entries");
 
             let i_index = if i > self.trustee_index { i - 1 } else { i };
             let message2 = &messages2[i_index];
-            assert_eq!(message2.sender, i);
-            assert_eq!(message2.payload.f_l.len(), l);
-            assert_eq!(message2.receiver[0], self.trustee_index);
+            assert_eq!(message2.sender, i, "messages2 must be ordered by sender");
+            assert_eq!(message2.payload.f_l.len(), l, "f_l must have l entries");
+            assert_eq!(message2.receiver[0], self.trustee_index, "messages2 must be addressed to this trustee");
 
             for r in 0..l {
                 let left = G::basepoint() * &message2.payload.f_l[r]; // g to the r-th polynomial of trustee i evaluated at my point (trustee+1).
@@ -213,7 +204,7 @@ impl<G: Group> DKGProtocol<G> {
                 let mut i_pow_k = G::Scalar::from(1u64);
 
                 let phi_lt_i = &message1.payload.phi_lt[r];
-                assert_eq!(phi_lt_i.len(), t);
+                assert_eq!(phi_lt_i.len(), t, "phi_lt[r] must have t entries");
                 for k in 0..t {
                     right = right + &(phi_lt_i[k] * &i_pow_k);
                     i_pow_k = i_pow_k * &i_plus_one;
@@ -269,100 +260,236 @@ impl<G: Group> DKGProtocol<G> {
 mod tests {
     use crate::foundation::group::Group;
     use crate::foundation::group::ristretto::RistrettoGroup;
-    use crate::primitives::encryption::el_gamal::ElGamal;
-    use crate::protocols::distributed_decryption::DecryptionProtocol;
-    use crate::protocols::dkg::{DKGFinalData, DKGProtocol, DKGPubData};
+    use crate::foundation::math::lagrange_coefficients;
+    use crate::protocols::_test_utils::{assert_panics_with, extend, mutate_inner, none, shorten, split_by_receiver};
+    use crate::protocols::dkg::{DKGMessageStep1, DKGMessageStep2, DKGProtocol};
+    use crate::protocols::{BroadcastMessage, Message};
     use rand::thread_rng;
-    use std::marker::PhantomData;
 
     type G = RistrettoGroup;
+    fn construct_protocol(n: usize, t: usize, l: usize) -> Vec<DKGProtocol<G>> {
+        let ctx = "test".as_bytes();
 
-    fn test_dkg_full_run_aux(l: usize) {
-        let mut rng = thread_rng();
-        let trustee_count = 3usize;
-        let trustee_threshold = 2usize;
-        let ctx = "test_dkg".as_bytes();
-
-        // Define context for each trustee
-        let dkg_pub_data = DKGPubData {
-            l,
-            n: trustee_count,
-            t: trustee_threshold,
-            ctx: ctx.to_vec(),
-        };
-        let mut dkgs = vec![];
-        for i in 0..trustee_count {
-            let dkg = DKGProtocol {
-                pub_data: dkg_pub_data.clone(),
-                trustee_index: i,
-                _marker: PhantomData::<G>,
-            };
-            dkgs.push(dkg);
+        let mut protocols = vec![];
+        for i in 0..n {
+            let dkg = DKGProtocol::new(l, n, t, &ctx.to_vec(), i);
+            protocols.push(dkg);
         }
 
-        // All trustees run step 1 and we collect the output (broadcasted).
-        let mut states_step1 = vec![];
-        let mut messages_step1 = vec![];
-        for i in 0..trustee_count {
-            let (st1, mes1) = dkgs[i].step_1(&mut rng);
-            states_step1.push(st1);
-            messages_step1.push(mes1);
-        }
-
-        // All trustees run step 2. The output is a list of messages, one for each trustee.
-        let mut messages_step2 = vec![];
-        for i in 0..trustee_count {
-            let mes2 = dkgs[i].step_2(&states_step1[i], &messages_step1);
-            messages_step2.append(&mut mes2.unwrap());
-        }
-
-        // Collect messages for each trustee.
-        let mut collected_messages_step2 = vec![];
-        for i in 0..trustee_count {
-            let messages_for_trustee = messages_step2.iter().filter(|m| m.receiver.contains(&i)).cloned().collect::<Vec<_>>();
-            collected_messages_step2.push(messages_for_trustee);
-        }
-
-        // All trustees run step 3
-        let mut result = vec![];
-        for i in 0..trustee_count {
-            let resi = dkgs[i].step_3(&states_step1[i], &messages_step1, &collected_messages_step2[i]);
-            result.push(resi.unwrap());
-        }
-        // Check they agree on the global public key and collect the final data
-        for i in 1..trustee_count {
-            assert_eq!(result[i].gpk, result[0].gpk);
-        }
-        let pk_data: DKGFinalData<G> = DKGFinalData {
-            l,
-            n: trustee_count,
-            t: trustee_threshold,
-            pk: result.iter().map(|res| res.pk.clone()).collect(),
-            gpk: result[0].gpk.clone(),
-        };
-        let sk: Vec<_> = result.iter().map(|res| res.sk.clone()).collect();
-
-        // Prepare an encrypted message
-        let el_gamal = ElGamal::<G>::new(l);
-        let r = G::scalar_random(&mut rng);
-        let m = (0..l).map(|_| G::point_random(&mut rng)).collect::<Vec<_>>();
-        let c = el_gamal.encrypt(&pk_data.gpk, &r, &m);
-        // Run partial decryptions
-        let mut part_dec = vec![];
-        for i in 0..trustee_count {
-            let protocol = DecryptionProtocol::new(trustee_count, trustee_threshold, l, ctx, i);
-            let res = protocol.step_1(&c, &pk_data.pk[i], &sk[i], &mut rng);
-            part_dec.push(res);
-        }
-        // Recombine and check
-        let protocol = DecryptionProtocol::new(trustee_count, trustee_threshold, l, ctx, 0);
-        let recombined = protocol.step_2(&c, &pk_data.pk, &part_dec);
-        assert_eq!(recombined.unwrap(), m);
+        protocols
     }
 
     #[test]
-    pub fn test_dkg_full_run() {
-        test_dkg_full_run_aux(1);
-        test_dkg_full_run_aux(3);
+    pub fn run_normal() {
+        let (n, t, l) = (3, 2, 2);
+        let mut rng = thread_rng();
+
+        let protocols = construct_protocol(n, t, l);
+
+        // step 1
+        let (states1, messages1) = (0..n).map(|i| protocols[i].step_1(&mut rng)).unzip::<_, _, Vec<_>, Vec<_>>();
+
+        // step 2
+        let messages2 = (0..n).map(|i| protocols[i].step_2(&states1[i], &messages1)).collect::<Vec<_>>();
+
+        // check step 2 successful
+        (0..n).for_each(|i| assert!(messages2[i].is_ok()));
+        // unwrap and split
+        let messages2 = split_by_receiver(&messages2.iter().map(|m| m.as_ref().unwrap().clone()).flatten().collect::<Vec<_>>());
+
+        // step 3
+        let result = (0..n).map(|i| protocols[i].step_3(&states1[i], &messages1, &messages2[i])).collect::<Vec<_>>();
+
+        // Check step 3 successful
+        (0..n).for_each(|i| assert!(result[i].is_ok()));
+        let result = result.iter().map(|r| r.as_ref().unwrap()).collect::<Vec<_>>();
+
+        // Check all global public key are equal
+        (1..n).for_each(|i| assert_eq!(result[0].gpk, result[i].gpk));
+        // Check the private/public keys are consistent for each trustee
+        (0..n).for_each(|i| (0..l).for_each(|r| assert_eq!(G::basepoint() * &result[i].sk.0[r], result[i].pk[r])));
+
+        // Check that the first t secret keys interpolate (at 0) to the secret behind the global public key.
+        let abscissae = (0..t).map(|i| <G as Group>::Scalar::from((i + 1) as u64)).collect::<Vec<_>>(); // i holds the evaluation at i+1, so we use abscissae i+1
+        let lambdas = lagrange_coefficients::<G>(&abscissae);
+        for r in 0..l {
+            let recovered = (0..t).fold(<G as Group>::Scalar::from(0), |acc, i| acc + &(result[i].sk.0[r] * &lambdas[i]));
+            assert_eq!(G::basepoint() * &recovered, result[0].gpk[r]);
+        }
+    }
+
+    #[test]
+    pub fn invalid_zkp_is_detected_step_2() {
+        let (n, t, l) = (3, 2, 2);
+        let mut rng = thread_rng();
+        let protocols = construct_protocol(n, t, l);
+        let (states1, mut messages1) = (0..n).map(|i| protocols[i].step_1(&mut rng)).unzip::<_, _, Vec<_>, Vec<_>>();
+
+        // Wrong own ZKP: irrelevant as not checked
+        messages1[0].payload.zkp_l[0].1 = G::scalar_random(&mut rng);
+        assert!(protocols[0].step_2(&states1[0], &messages1).is_ok());
+
+        // Change ZKP
+        let original = messages1[1].payload.clone();
+        messages1[1].payload.zkp_l[0].0 = G::scalar_random(&mut rng);
+        assert!(protocols[0].step_2(&states1[0], &messages1).is_err());
+
+        messages1[1].payload = original.clone();
+        messages1[1].payload.zkp_l[0].1 = G::scalar_random(&mut rng);
+        assert!(protocols[0].step_2(&states1[0], &messages1).is_err());
+
+        // Change the committed constant coefficient
+        messages1[1].payload = original.clone();
+        messages1[1].payload.phi_lt[0][0] = G::point_random(&mut rng);
+        assert!(protocols[0].step_2(&states1[0], &messages1).is_err());
+
+        // context contains sender: a valid payload of trustee 2 is rejected when sent as trustee 1
+        messages1[1].payload = messages1[2].payload.clone();
+        assert!(protocols[0].step_2(&states1[0], &messages1).is_err());
+
+        // context considers order: swapping the entries (commitment and ZKP) of r = 0 and r = 1 is detected
+        messages1[1].payload = original.clone();
+        messages1[1].payload.phi_lt.swap(0, 1);
+        messages1[1].payload.zkp_l.swap(0, 1);
+        assert!(protocols[0].step_2(&states1[0], &messages1).is_err());
+    }
+
+    #[test]
+    pub fn invalid_commitment_is_detected_step_3() {
+        let (n, t, l) = (3, 2, 2);
+        let mut rng = thread_rng();
+        let protocols = construct_protocol(n, t, l);
+
+        // step 1
+        let (states1, messages1) = (0..n).map(|i| protocols[i].step_1(&mut rng)).unzip::<_, _, Vec<_>, Vec<_>>();
+
+        // step 2
+        let messages2 = (0..n).map(|i| protocols[i].step_2(&states1[i], &messages1)).collect::<Vec<_>>();
+        let messages2 = &mut messages2.iter().map(|m| m.as_ref().unwrap().clone()).flatten().collect::<Vec<_>>();
+        let mut messages2 = messages2.iter().filter(|m| m.receiver.contains(&0)).map(|m| m.clone()).collect::<Vec<_>>();
+
+        // invalid opening is detected
+        let original = messages2[1].clone();
+        messages2[1].payload.f_l[0] = G::scalar_random(&mut rng);
+        assert!(protocols[0].step_3(&states1[0], &messages1, &messages2).is_err());
+
+        // reordered commitment is detected
+        messages2[1] = original;
+        messages2[1].payload.f_l.swap(0, 1);
+        assert!(protocols[0].step_3(&states1[0], &messages1, &messages2).is_err());
+    }
+
+    #[test]
+    pub fn rejects_malformed_inputs_step_2() {
+        let (n, t, l) = (3, 2, 2);
+        let protocols = construct_protocol(n, t, l);
+        let mut rng = thread_rng();
+        let (states1, messages1) = protocols.iter().map(|p| p.step_1(&mut rng)).unzip::<_, _, Vec<_>, Vec<_>>();
+
+        // (label, expected panic message, messages1 modifier)
+        // we run as trustee 1, so index 0 of messages1 belongs to another trustee and is actually inspected
+        let cases: Vec<(&str, &str, fn(&Vec<BroadcastMessage<DKGMessageStep1<G>>>) -> Vec<BroadcastMessage<DKGMessageStep1<G>>>)> = vec![
+            ("messages1 too short", "messages1 must have n entries", shorten),
+            ("messages1 too long", "messages1 must have n entries", extend),
+            ("messages1 not ordered", "messages1 must be ordered by sender", |m| {
+                let mut m = m.clone();
+                m.swap(0, 2);
+                m
+            }),
+            ("phi_lt too short", "phi_lt must have l entries", |m| mutate_inner(m, |x| x.payload.phi_lt = shorten(&x.payload.phi_lt))),
+            ("phi_lt too long", "phi_lt must have l entries", |m| mutate_inner(m, |x| x.payload.phi_lt = extend(&x.payload.phi_lt))),
+            ("zkp_l too short", "zkps must have l entries", |m| mutate_inner(m, |x| x.payload.zkp_l = shorten(&x.payload.zkp_l))),
+            ("zkp_l too long", "zkps must have l entries", |m| mutate_inner(m, |x| x.payload.zkp_l = extend(&x.payload.zkp_l))),
+            ("phi_lt[0] too short", "phi_lt[r] must have t entries", |m| {
+                mutate_inner(m, |x| x.payload.phi_lt[0] = shorten(&x.payload.phi_lt[0]))
+            }),
+            ("phi_lt[0] too long", "phi_lt[r] must have t entries", |m| {
+                mutate_inner(m, |x| x.payload.phi_lt[0] = extend(&x.payload.phi_lt[0]))
+            }),
+        ];
+
+        for (label, expected, mutate_messages1) in cases {
+            assert_panics_with(label, expected, || {
+                let _ = protocols[1].step_2(&states1[1], &mutate_messages1(&messages1));
+            });
+        }
+    }
+
+    #[test]
+    pub fn rejects_malformed_inputs_step_3() {
+        let (n, t, l) = (3, 2, 2);
+        let mut rng = thread_rng();
+        let protocols = construct_protocol(n, t, l);
+
+        // step 1
+        let (states1, messages1) = (0..n).map(|i| protocols[i].step_1(&mut rng)).unzip::<_, _, Vec<_>, Vec<_>>();
+
+        // step 2
+        let messages2 = (0..n).map(|i| protocols[i].step_2(&states1[i], &messages1)).collect::<Vec<_>>();
+        let messages2 = split_by_receiver(&messages2.iter().map(|m| m.as_ref().unwrap().clone()).flatten().collect::<Vec<_>>());
+
+        // (label, expected panic message, messages1 modifier, messages2 modifier)
+        // we run as trustee 1, so index 0 of messages1 / messages2 belongs to another trustee (0) and is actually inspected
+        let cases: Vec<(
+            &str,
+            &str,
+            fn(&Vec<BroadcastMessage<DKGMessageStep1<G>>>) -> Vec<BroadcastMessage<DKGMessageStep1<G>>>,
+            fn(&Vec<Message<DKGMessageStep2<G>>>) -> Vec<Message<DKGMessageStep2<G>>>,
+        )> = vec![
+            ("messages1 too short", "messages1 must have n entries", shorten, none),
+            ("messages1 too long", "messages1 must have n entries", extend, none),
+            ("messages2 too short", "messages2 must have n-1 entries", none, shorten),
+            ("messages2 too long", "messages2 must have n-1 entries", none, extend),
+            (
+                "messages1 not ordered",
+                "messages1 must be ordered by sender",
+                |m| {
+                    let mut m = m.clone();
+                    m.swap(0, 2);
+                    m
+                },
+                none,
+            ),
+            (
+                "phi_lt too short",
+                "phi_lt must have l entries",
+                |m| mutate_inner(m, |x| x.payload.phi_lt = shorten(&x.payload.phi_lt)),
+                none,
+            ),
+            (
+                "phi_lt too long",
+                "phi_lt must have l entries",
+                |m| mutate_inner(m, |x| x.payload.phi_lt = extend(&x.payload.phi_lt)),
+                none,
+            ),
+            (
+                "zkp_l too short",
+                "zkps must have l entries",
+                |m| mutate_inner(m, |x| x.payload.zkp_l = shorten(&x.payload.zkp_l)),
+                none,
+            ),
+            ("zkp_l too long", "zkps must have l entries", |m| mutate_inner(m, |x| x.payload.zkp_l = extend(&x.payload.zkp_l)), none),
+            (
+                "phi_lt[0] too short",
+                "phi_lt[r] must have t entries",
+                |m| mutate_inner(m, |x| x.payload.phi_lt[0] = shorten(&x.payload.phi_lt[0])),
+                none,
+            ),
+            (
+                "phi_lt[0] too long",
+                "phi_lt[r] must have t entries",
+                |m| mutate_inner(m, |x| x.payload.phi_lt[0] = extend(&x.payload.phi_lt[0])),
+                none,
+            ),
+            ("f_l too short", "f_l must have l entries", none, |m| mutate_inner(m, |x| x.payload.f_l = shorten(&x.payload.f_l))),
+            ("f_l too long", "f_l must have l entries", none, |m| mutate_inner(m, |x| x.payload.f_l = extend(&x.payload.f_l))),
+            ("wrong receiver", "messages2 must be addressed to this trustee", none, |m| mutate_inner(m, |x| x.receiver = vec![2])),
+        ];
+
+        for (label, expected, mutate_messages1, mutate_messages2) in cases {
+            assert_panics_with(label, expected, || {
+                let _ = protocols[1].step_3(&states1[1], &mutate_messages1(&messages1), &mutate_messages2(&messages2[1]));
+            });
+        }
     }
 }

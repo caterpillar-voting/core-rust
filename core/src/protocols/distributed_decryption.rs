@@ -30,8 +30,8 @@ pub struct DistributedDecryptionStep1<G: Group> {
 impl<G: Group> DecryptionProtocol<G> {
     pub fn new(trustees_count: usize, trustee_threshold: usize, length: usize, ctx: &[u8], trustee_index: usize) -> Self {
         let ctx = ctx.to_vec();
-        assert!(trustee_threshold < trustees_count);
-        assert!(trustee_index < trustees_count);
+        assert!(trustee_threshold < trustees_count, "threshold must be smaller than the number of trustees");
+        assert!(trustee_index < trustees_count, "trustee index must be smaller than the number of trustees");
         Self {
             pub_data: DistributedDecryptionPubData {
                 l: length,
