@@ -59,13 +59,13 @@ impl<G: Group> DecryptionProtocol<G> {
 
         let (pd_l, zkp_l) = (0..l)
             .map(|r| {
-                let d = c[0] * &sk.0[r];
+                let pd = c[0] * &sk.0[r];
 
                 let mut ctx_ir = ctx_i.to_vec();
                 ctx_ir.append(&mut r.to_le_bytes().to_vec());
-                let pi = zkp.prove(&pk[r], &c[0], &d, &sk.0[r], &ctx_ir, rng);
+                let pi = zkp.prove(&pk[r], &c[0], &pd, &sk.0[r], &ctx_ir, rng);
 
-                (d, pi)
+                (pd, pi)
             })
             .unzip();
 
@@ -108,11 +108,12 @@ impl<G: Group> DecryptionProtocol<G> {
             ctx_i.append(&mut message1.sender.to_le_bytes().to_vec());
 
             for r in 0..l {
+                let pd = message1.payload.pd_l[r];
+
                 let mut ctx_ir = ctx_i.to_vec();
                 ctx_ir.append(&mut r.to_le_bytes().to_vec());
-                let d = message1.payload.pd_l[r];
                 let pi = message1.payload.zkp_l[r];
-                successful = successful && zkp.verify(&pks[message1.sender][r], &c[0], &d, &pi.0, &pi.1, &ctx_ir);
+                successful = successful && zkp.verify(&pks[message1.sender][r], &c[0], &pd, &pi.0, &pi.1, &ctx_ir);
             }
         }
 
