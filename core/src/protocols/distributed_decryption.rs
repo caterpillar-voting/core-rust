@@ -164,7 +164,7 @@ mod tests {
         (gpk, pks, sks)
     }
 
-    fn emulate_encryption(pk: PublicKey<G>) -> (Vec<P>, Vec<P>) {
+    fn create_encryption(pk: PublicKey<G>) -> (Vec<P>, Vec<P>) {
         let mut rng = thread_rng();
         let m = (0..pk.len()).map(|_| G::point_random(&mut rng)).collect::<Vec<_>>();
 
@@ -173,6 +173,11 @@ mod tests {
         let c = el_gamal.encrypt(&pk, &r, &m);
 
         (m, c)
+    }
+
+    fn create_protocols(n: usize, t: usize, l: usize) -> Vec<DecryptionProtocol<G>> {
+        let ctx = "test".as_bytes();
+        (0..n).map(|i| DecryptionProtocol::<G>::new(n, t, l, ctx, i)).collect::<Vec<_>>()
     }
 
     fn do_step_1(n: usize, t: usize, l: usize, ctx: &[u8], c: &Vec<P>, pks: &Vec<PublicKey<G>>, sks: &Vec<SecretKey<G>>) -> Vec<BroadcastMessage<DistributedDecryptionStep1<G>>> {
@@ -190,49 +195,46 @@ mod tests {
 
     #[test]
     pub fn run_normal() {
-        let (n, t, l, ctx) = (3, 2, 2, "test".as_bytes());
+        let (n, t, l) = (3, 2, 2);
         let (gpk, pks, sks) = emulate_dkg(n, t, l);
-        let (m, c) = emulate_encryption(gpk);
+        let (m, c) = create_encryption(gpk);
+        let protocols = create_protocols(n, t, l);
 
-        let mut part_dec = do_step_1(n, t, l, ctx, &c, &pks, &sks);
+        let mut messages1 = (0..n).map(|i| protocols[i].step_1(&c, &pks[i], &sks[i], &mut thread_rng())).collect::<Vec<_>>();
 
         // Do full decryption
-        let protocol = DecryptionProtocol::<G>::new(n, t, l, ctx, 0);
-        let recombined = protocol.step_2(&c, &pks, &part_dec);
+        let recombined = protocols[0].step_2(&c, &pks, &messages1);
         assert_eq!(recombined.unwrap(), m);
 
         // Do decryption with one party less (still >= t)
-        part_dec.remove(0);
-        let protocol = DecryptionProtocol::<G>::new(n, t, l, ctx, 1);
-        let recombined = protocol.step_2(&c, &pks, &part_dec);
+        messages1.remove(1);
+        let recombined = protocols[0].step_2(&c, &pks, &messages1);
         assert_eq!(recombined.unwrap(), m);
     }
 
     #[test]
     pub fn invalid_zkp_is_detected() {
-        let (n, t, l, ctx) = (3, 2, 2, "test".as_bytes());
+        let (n, t, l) = (3, 2, 2);
         let (gpk, pks, sks) = emulate_dkg(n, t, l);
-        let (_, c) = emulate_encryption(gpk);
+        let (_, c) = create_encryption(gpk);
+        let protocols = create_protocols(n, t, l);
 
-        // Do partial decryption
-        let mut part_dec = do_step_1(n, t, l, ctx, &c, &pks, &sks);
+        let mut messages1 = (0..n).map(|i| protocols[i].step_1(&c, &pks[i], &sks[i], &mut thread_rng())).collect::<Vec<_>>();
 
         // Fake own ZKP: irrelevant as not checked
-        part_dec[0].payload.zkp_l[0].1 = G::scalar_random(&mut thread_rng());
-        let protocol = DecryptionProtocol::<G>::new(n, t, l, ctx, 0);
-        assert!(protocol.step_2(&c, &pks, &part_dec).is_ok());
+        messages1[0].payload.zkp_l[0].1 = G::scalar_random(&mut thread_rng());
+        assert!(protocols[0].step_2(&c, &pks, &messages1).is_ok());
 
         // Fake other ZKP
-        part_dec[1].payload.zkp_l[0].1 = G::scalar_random(&mut thread_rng());
-        let protocol = DecryptionProtocol::<G>::new(n, t, l, ctx, 0);
-        assert!(protocol.step_2(&c, &pks, &part_dec).is_err());
+        messages1[1].payload.zkp_l[0].1 = G::scalar_random(&mut thread_rng());
+        assert!(protocols[0].step_2(&c, &pks, &messages1).is_err());
     }
 
     #[test]
     pub fn rejects_malformed_inputs_step_1() {
         let (n, t, l, ctx) = (3, 2, 2, "test".as_bytes());
         let (gpk, pks, sks) = emulate_dkg(n, t, l);
-        let (_, c) = emulate_encryption(gpk);
+        let (_, c) = create_encryption(gpk);
         let pk = pks[0].clone();
         let sk = sks[0].0.clone();
 
@@ -259,8 +261,9 @@ mod tests {
     pub fn rejects_malformed_inputs_step_2() {
         let (n, t, l, ctx) = (3, 2, 2, "test".as_bytes());
         let (gpk, pks, sks) = emulate_dkg(n, t, l);
-        let (_, c) = emulate_encryption(gpk);
-        let messages1 = do_step_1(n, t, l, ctx, &c, &pks, &sks);
+        let (_, c) = create_encryption(gpk);
+        let protocols = create_protocols(n, t, l);
+        let messages1 = (0..n).map(|i| protocols[i].step_1(&c, &pks[i], &sks[i], &mut thread_rng())).collect::<Vec<_>>();
 
         // (label, expected panic message, c modifier, pks modifier, messages1 modifier)
         let cases: Vec<(
@@ -275,8 +278,8 @@ mod tests {
             ("pks too short", "public keys must have n entries", none, shorten, none),
             ("pks too long", "public keys must have n entries", none, extend, none),
             ("too few messages", "at least t messages are required", none, none, |m| m[..1].to_vec()), // single message which is below threshold
-            ("pks[1] too short", "public key of sender must have l entries", none, |p| mutate_inner(p, |p| *p = shorten(&p)), none),
-            ("pks[1] too long", "public key of sender must have l entries", none, |p| mutate_inner(p, |p| *p = extend(&p)), none),
+            ("pks[1] too short", "public key of sender must have l entries", none, |pk| mutate_inner(pk, |p| *p = shorten(&p)), none),
+            ("pks[1] too long", "public key of sender must have l entries", none, |pk| mutate_inner(pk, |p| *p = extend(&p)), none),
             ("pd_l too short", "partial decryptions must have l entries", none, none, |m| {
                 mutate_inner(m, |x| x.payload.pd_l = shorten(&x.payload.pd_l))
             }),
@@ -292,10 +295,9 @@ mod tests {
         ];
 
         // Check all cases throw
-        let protocol = DecryptionProtocol::<G>::new(n, t, l, ctx, 1);
         for (label, expected, mutate_c, mutate_pks, mutate_messages1) in cases {
             assert_panics_with(label, expected, || {
-                let _ = protocol.step_2(&mutate_c(&c), &mutate_pks(&pks), &mutate_messages1(&messages1));
+                let _ = protocols[1].step_2(&mutate_c(&c), &mutate_pks(&pks), &mutate_messages1(&messages1));
             });
         }
     }
