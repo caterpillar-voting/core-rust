@@ -321,4 +321,29 @@ mod tests {
             assert_eq!(G::basepoint() * &recovered, result[0].gpk[r]);
         }
     }
+
+    #[test]
+    pub fn invalid_zkp_is_detected_step_2() {
+
+    }
+
+    #[test]
+    pub fn invalid_zkp_is_detected_step_3() {
+
+    }
+
+    #[test]
+    pub fn rejects_malformed_inputs_step_1() {
+
+    }
+
+    #[test]
+    pub fn rejects_malformed_inputs_step_2() {
+
+    }
+
+    #[test]
+    pub fn rejects_malformed_inputs_step_3() {
+
+    }
 }
