@@ -222,8 +222,6 @@ mod tests {
         let (n, t, l, ctx) = (3, 2, 2, "test".as_bytes());
         let (gpk, pks, sks) = emulate_dkg(n, t, l);
         let (_, c) = create_encryption(gpk);
-        let pk = pks[0].clone();
-        let sk = sks[0].0.clone();
 
         // (label, expected panic message, c modifier, pk modifier, sk modifier)
         let cases: Vec<(&str, &str, fn(&Vec<P>) -> Vec<P>, fn(&Vec<P>) -> Vec<P>, fn(&Vec<S>) -> Vec<S>)> = vec![
@@ -239,7 +237,7 @@ mod tests {
         let protocol = DecryptionProtocol::<G>::new(n, t, l, ctx, 0);
         for (label, expected, mutate_c, mutate_pk, mutate_sk) in cases {
             assert_panics_with(label, expected, || {
-                protocol.step_1(&mutate_c(&c), &(mutate_pk(&pk)), &SecretKey(mutate_sk(&sk)), &mut thread_rng());
+                protocol.step_1(&mutate_c(&c), &(mutate_pk(&pks[0])), &SecretKey(mutate_sk(&sks[0].0)), &mut thread_rng());
             });
         }
     }
