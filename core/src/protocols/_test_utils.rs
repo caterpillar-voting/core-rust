@@ -1,10 +1,8 @@
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-/// Returns a copy of `v` with the last element removed.
-pub fn shorter<T: Clone>(v: &[T]) -> Vec<T> {
-    let mut v = v.to_vec();
-    v.pop();
-    v
+/// Returns a copy of `v`.
+pub fn none<T: Clone>(v: &T) -> T {
+    v.clone()
 }
 
 /// Returns a copy of `v` with the last element removed.
@@ -14,22 +12,17 @@ pub fn shorten<T: Clone>(v: &Vec<T>) -> Vec<T> {
     v
 }
 
-/// Returns a copy of `v` with the last element removed.
+/// Returns a copy of `v` with the first element added at the end.
 pub fn extend<T: Clone>(v: &Vec<T>) -> Vec<T> {
     let mut v = v.to_vec();
     v.push(v[0].clone());
     v
 }
 
-/// Returns a copy of `v` with the last element removed.
-pub fn none<T: Clone>(v: &T) -> T {
-    v.clone()
-}
-
-/// Returns a copy of `v` with the first element appended at the end.
-pub fn longer<T: Clone>(v: &[T]) -> Vec<T> {
-    let mut v = v.to_vec();
-    v.extend_from_within(..1);
+// Applies `f` to the first entry of v.
+pub fn mutate_inner<T: Clone>(v: &Vec<T>, f: fn(&mut T)) -> Vec<T> {
+    let mut v = v.clone();
+    f(&mut v[0]);
     v
 }
 
