@@ -208,7 +208,7 @@ mod tests {
 
     #[test]
     #[should_panic(expected = "insufficient messages")]
-    pub fn insufficient_trustees() {
+    pub fn insufficient_trustees_panic() {
         let (n, t, l, ctx) = (3, 2, 2, "test".as_bytes());
         let (gpk, pks, sks) = emulate_dkg(n, t, l);
         let (_, c) = emulate_encryption(gpk);
@@ -224,7 +224,7 @@ mod tests {
     }
 
     #[test]
-    pub fn invalid_zkp() {
+    pub fn invalid_zkp_is_detected() {
         let (n, t, l, ctx) = (3, 2, 2, "test".as_bytes());
         let (gpk, pks, sks) = emulate_dkg(n, t, l);
         let (_, c) = emulate_encryption(gpk);
