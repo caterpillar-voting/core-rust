@@ -7,6 +7,25 @@ pub fn shorter<T: Clone>(v: &[T]) -> Vec<T> {
     v
 }
 
+/// Returns a copy of `v` with the last element removed.
+pub fn shorten<T: Clone>(v: &Vec<T>) -> Vec<T> {
+    let mut v = v.to_vec();
+    v.pop();
+    v
+}
+
+/// Returns a copy of `v` with the last element removed.
+pub fn extend<T: Clone>(v: &Vec<T>) -> Vec<T> {
+    let mut v = v.to_vec();
+    v.push(v[0].clone());
+    v
+}
+
+/// Returns a copy of `v` with the last element removed.
+pub fn none<T: Clone>(v: &T) -> T {
+    v.clone()
+}
+
 /// Returns a copy of `v` with the first element appended at the end.
 pub fn longer<T: Clone>(v: &[T]) -> Vec<T> {
     let mut v = v.to_vec();

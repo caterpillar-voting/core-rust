@@ -146,7 +146,7 @@ mod tests {
     use crate::protocols::BroadcastMessage;
     use crate::protocols::distributed_decryption::{DecryptionProtocol, DistributedDecryptionStep1};
     use rand::thread_rng;
-    use crate::protocols::_test_utils::{assert_panics_with, longer, shorter};
+    use crate::protocols::_test_utils::{assert_panics_with, extend, longer, none, shorten, shorter};
 
     type G = RistrettoGroup;
     type S = <G as Group>::Scalar;
@@ -253,21 +253,21 @@ mod tests {
         let pk = pks[0].clone();
         let sk = sks[0].0.clone();
 
-        // (label, expected panic message, c, pk, sk)
-        let cases: Vec<(&str, &str, Vec<P>, Vec<P>, Vec<S>)> = vec![
-            ("c too short", "ciphertext must have l+1 entries", shorter(&c), pk.clone(), sk.clone()),
-            ("c too long", "ciphertext must have l+1 entries", longer(&c), pk.clone(), sk.clone()),
-            ("pk too short", "public key must have l entries", c.clone(), shorter(&pk), sk.clone()),
-            ("pk too long", "public key must have l entries", c.clone(), longer(&pk), sk.clone()),
-            ("sk too short", "secret key must have l entries", c.clone(), pk.clone(), shorter(&sk)),
-            ("sk too long", "secret key must have l entries", c.clone(), pk.clone(), longer(&sk)),
+        // (label, expected panic message, c modifier, pk modifier, sk modifier)
+        let cases: Vec<(&str, &str, fn(&Vec<P>) -> Vec<P>, fn(&Vec<P>) -> Vec<P>, fn(&Vec<S>) -> Vec<S>)> = vec![
+            ("c too short", "ciphertext must have l+1 entries", shorten, none, none),
+            ("c too long", "ciphertext must have l+1 entries", extend, none, none),
+            ("pk too short", "public key must have l entries", none, shorten, none),
+            ("pk too long", "public key must have l entries", none, extend, none),
+            ("sk too short", "secret key must have l entries", none, none, shorten),
+            ("sk too long", "secret key must have l entries", none, none, extend),
         ];
 
         // Check all cases throw
         let protocol = DecryptionProtocol::<G>::new(n, t, l, ctx, 0);
-        for (label, expected, c, pk, sk) in cases {
+        for (label, expected, mutate_c, mutate_pk, mutate_sk) in cases {
             assert_panics_with(label, expected, || {
-                protocol.step_1(&c, &pk, &SecretKey(sk), &mut thread_rng());
+                protocol.step_1(&mutate_c(&c), &(mutate_pk(&pk)), &SecretKey(mutate_sk(&sk)), &mut thread_rng());
             });
         }
     }
