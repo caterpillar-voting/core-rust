@@ -260,6 +260,7 @@ impl<G: Group> DKGProtocol<G> {
 mod tests {
     use crate::foundation::group::Group;
     use crate::foundation::group::ristretto::RistrettoGroup;
+    use crate::protocols::_test_utils::split_by_receiver;
     use crate::protocols::dkg::{DKGProtocol, DKGPubData};
     use rand::thread_rng;
     use std::marker::PhantomData;
@@ -291,13 +292,11 @@ mod tests {
 
         // step 2
         let messages_step2 = (0..n).map(|i| protocols[i].step_2(&states_step1[i], &messages_step1)).collect::<Vec<_>>();
+
         // check all successful
         (0..n).for_each(|i| assert!(messages_step2[i].is_ok()));
-        // distribute to receivers
-        let messages_step2 = messages_step2.iter().map(|m| m.as_ref().unwrap().clone()).flatten().collect::<Vec<_>>();
-        let messages_step2 = (0..n)
-            .map(|i| messages_step2.iter().filter(|m| m.receiver.contains(&i)).map(|m| m.clone()).collect::<Vec<_>>())
-            .collect::<Vec<_>>();
+        // unwrap and split
+        let messages_step2 = split_by_receiver(&messages_step2.iter().map(|m| m.as_ref().unwrap().clone()).flatten().collect::<Vec<_>>());
 
         // step 3
         let result = (0..n).map(|i| protocols[i].step_3(&states_step1[i], &messages_step1, &messages_step2[i])).collect::<Vec<_>>();
