@@ -1,4 +1,4 @@
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// Returns a copy of `v`.
 pub fn none<T: Clone>(v: &T) -> T {

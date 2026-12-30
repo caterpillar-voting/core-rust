@@ -89,7 +89,7 @@ impl<G: Group> DecryptionProtocol<G> {
         assert_eq!(c.len(), l + 1, "ciphertext must have l+1 entries");
         assert_eq!(pks.len(), n, "public keys must have n entries");
 
-        assert!(messages1.len() >= t, "insufficient messages");
+        assert!(messages1.len() >= t, "at least t messages are required");
         let trustees = messages1.iter().map(|p| G::Scalar::from((1 + p.sender) as u64)).collect::<Vec<_>>();
         let lagrange_coefficients = lagrange_coefficients::<G>(&trustees); // note: will panic if there are duplicates in trustees
 
@@ -143,10 +143,10 @@ mod tests {
     use crate::foundation::math::polynomial_evaluation;
     use crate::primitives::encryption::el_gamal::ElGamal;
     use crate::primitives::encryption::{PublicKey, SecretKey};
+    use crate::protocols::_test_utils::{assert_panics_with, extend, mutate_inner, none, shorten};
     use crate::protocols::BroadcastMessage;
     use crate::protocols::distributed_decryption::{DecryptionProtocol, DistributedDecryptionStep1};
     use rand::thread_rng;
-    use crate::protocols::_test_utils::{assert_panics_with, extend, none, shorten, mutate_inner};
 
     type G = RistrettoGroup;
     type S = <G as Group>::Scalar;
@@ -201,28 +201,11 @@ mod tests {
         let recombined = protocol.step_2(&c, &pks, &part_dec);
         assert_eq!(recombined.unwrap(), m);
 
-        // Do decryption with one party less
+        // Do decryption with one party less (still >= t)
         part_dec.remove(0);
         let protocol = DecryptionProtocol::<G>::new(n, t, l, ctx, 1);
         let recombined = protocol.step_2(&c, &pks, &part_dec);
         assert_eq!(recombined.unwrap(), m);
-    }
-
-    #[test]
-    #[should_panic(expected = "insufficient messages")]
-    pub fn insufficient_trustees_panic() {
-        let (n, t, l, ctx) = (3, 2, 2, "test".as_bytes());
-        let (gpk, pks, sks) = emulate_dkg(n, t, l);
-        let (_, c) = emulate_encryption(gpk);
-
-        // Do partial decryption
-        let mut part_dec = do_step_1(n, t, l, ctx, &c, &pks, &sks);
-
-        // Try decryption with insufficient parties
-        part_dec.remove(0);
-        part_dec.remove(0);
-        let protocol = DecryptionProtocol::<G>::new(n, t, l, ctx, 0);
-        protocol.step_2(&c, &pks, &part_dec).unwrap();
     }
 
     #[test]
@@ -280,18 +263,32 @@ mod tests {
         let messages1 = do_step_1(n, t, l, ctx, &c, &pks, &sks);
 
         // (label, expected panic message, c modifier, pks modifier, messages1 modifier)
-        let cases: Vec<(&str, &str, fn(&Vec<P>) -> Vec<P>, fn(&Vec<PublicKey<G>>) -> Vec<PublicKey<G>>, fn(&Vec<BroadcastMessage<DistributedDecryptionStep1<G>>>) -> Vec<BroadcastMessage<DistributedDecryptionStep1<G>>>)> = vec![
+        let cases: Vec<(
+            &str,
+            &str,
+            fn(&Vec<P>) -> Vec<P>,
+            fn(&Vec<PublicKey<G>>) -> Vec<PublicKey<G>>,
+            fn(&Vec<BroadcastMessage<DistributedDecryptionStep1<G>>>) -> Vec<BroadcastMessage<DistributedDecryptionStep1<G>>>,
+        )> = vec![
             ("c too short", "ciphertext must have l+1 entries", shorten, none, none),
             ("c too long", "ciphertext must have l+1 entries", extend, none, none),
             ("pks too short", "public keys must have n entries", none, shorten, none),
             ("pks too long", "public keys must have n entries", none, extend, none),
+            ("too few messages", "at least t messages are required", none, none, |m| m[..1].to_vec()), // single message which is below threshold
             ("pks[1] too short", "public key of sender must have l entries", none, |p| mutate_inner(p, |p| *p = shorten(&p)), none),
             ("pks[1] too long", "public key of sender must have l entries", none, |p| mutate_inner(p, |p| *p = extend(&p)), none),
-            ("too few messages", "insufficient messages", none, none, |m| m[..1].to_vec()), // single message which is below threshold
-            ("pd_l too short", "partial decryptions must have l entries", none, none, |m| mutate_inner(m, |x| x.payload.pd_l = shorten(&x.payload.pd_l))),
-            ("pd_l too long", "partial decryptions must have l entries", none, none, |m| mutate_inner(m, |x| x.payload.pd_l = extend(&x.payload.pd_l))),
-            ("zkp_l too short", "zkps must have l entries", none, none, |m| mutate_inner(m, |x| x.payload.zkp_l = shorten(&x.payload.zkp_l))),
-            ("zkp_l too long", "zkps must have l entries", none, none, |m| mutate_inner(m, |x| x.payload.zkp_l = extend(&x.payload.zkp_l))),
+            ("pd_l too short", "partial decryptions must have l entries", none, none, |m| {
+                mutate_inner(m, |x| x.payload.pd_l = shorten(&x.payload.pd_l))
+            }),
+            ("pd_l too long", "partial decryptions must have l entries", none, none, |m| {
+                mutate_inner(m, |x| x.payload.pd_l = extend(&x.payload.pd_l))
+            }),
+            ("zkp_l too short", "zkps must have l entries", none, none, |m| {
+                mutate_inner(m, |x| x.payload.zkp_l = shorten(&x.payload.zkp_l))
+            }),
+            ("zkp_l too long", "zkps must have l entries", none, none, |m| {
+                mutate_inner(m, |x| x.payload.zkp_l = extend(&x.payload.zkp_l))
+            }),
         ];
 
         // Check all cases throw
