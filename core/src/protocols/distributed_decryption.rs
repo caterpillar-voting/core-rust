@@ -180,19 +180,6 @@ mod tests {
         (0..n).map(|i| DecryptionProtocol::<G>::new(n, t, l, ctx, i)).collect::<Vec<_>>()
     }
 
-    fn do_step_1(n: usize, t: usize, l: usize, ctx: &[u8], c: &Vec<P>, pks: &Vec<PublicKey<G>>, sks: &Vec<SecretKey<G>>) -> Vec<BroadcastMessage<DistributedDecryptionStep1<G>>> {
-        let mut rng = thread_rng();
-
-        let mut part_dec = vec![];
-        for i in 0..n {
-            let protocol = DecryptionProtocol::<G>::new(n, t, l, ctx, i);
-            let res = protocol.step_1(&c, &pks[i], &sks[i], &mut rng);
-            part_dec.push(res);
-        }
-
-        part_dec
-    }
-
     #[test]
     pub fn run_normal() {
         let (n, t, l) = (3, 2, 2);
