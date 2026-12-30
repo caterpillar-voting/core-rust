@@ -28,11 +28,11 @@ pub struct DKGProtocol<G: Group> {
 // Data types for step 1
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct DKGStateStep1<G: Group> {
-    a_lt: Vec<Vec<G::Scalar>>, // the coefficients of the l secret polynomials. len(a_lt) = l, len(a_lt[k]) = t
+    a_lt: Vec<Vec<G::Scalar>>, // the coefficients of the l secret polynomials. len(a_lt) = l, len(a_lt[r]) = t
 }
 #[derive(Clone)]
 pub struct DKGMessageStep1<G: Group> {
-    phi_lt: Vec<Vec<G::Point>>,         // commitments to the secret polynomials. len(phi_lt) = l, len(phi_lt[k]) = t
+    phi_lt: Vec<Vec<G::Point>>,         // commitments to the secret polynomials. len(phi_lt) = l, len(phi_lt[r]) = t
     zkp_l: Vec<(G::Scalar, G::Scalar)>, // zkp that one knows the constant coefficient of the polynomials. len(zkp_l) = l
 }
 // This type serves for messages for a trustee at the end of step 2, and for messages entering step 3.
@@ -273,11 +273,7 @@ mod tests {
 
         let mut protocols = vec![];
         for i in 0..n {
-            let dkg = DKGProtocol {
-                pub_data: DKGPubData { l, n, t, ctx: ctx.to_vec() },
-                trustee_index: i,
-                _marker: PhantomData::<G>,
-            };
+            let dkg = DKGProtocol::new(l, n, t, &ctx.to_vec(), i);
             protocols.push(dkg);
         }
 
@@ -322,6 +318,7 @@ mod tests {
             assert_eq!(G::basepoint() * &recovered, result[0].gpk[r]);
         }
     }
+
     #[test]
     pub fn invalid_zkp_is_detected_step_2() {
         let (n, t, l) = (3, 2, 2);
@@ -348,7 +345,6 @@ mod tests {
         assert!(protocols[0].step_2(&states1[0], &messages1).is_err());
 
         // context contains sender: a valid payload of trustee 2 is rejected when sent as trustee 1
-        messages1[1].payload = original.clone();
         messages1[1].payload = messages1[2].payload.clone();
         assert!(protocols[0].step_2(&states1[0], &messages1).is_err());
 
