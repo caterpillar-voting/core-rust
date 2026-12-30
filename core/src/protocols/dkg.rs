@@ -264,6 +264,7 @@ mod tests {
     use crate::protocols::dkg::{DKGProtocol, DKGPubData};
     use rand::thread_rng;
     use std::marker::PhantomData;
+    use crate::foundation::math::lagrange_coefficients;
 
     type G = RistrettoGroup;
     fn construct_protocol(n: usize, t: usize, l: usize) -> Vec<DKGProtocol<G>> {
@@ -282,7 +283,9 @@ mod tests {
         protocols
     }
 
-    fn test_dkg_full_run_aux(n: usize, t: usize, l: usize) {
+    #[test]
+    pub fn run_normal() {
+        let (n, t, l) = (3, 2, 2);
         let mut rng = thread_rng();
 
         let protocols = construct_protocol(n, t, l);
@@ -293,7 +296,7 @@ mod tests {
         // step 2
         let messages_step2 = (0..n).map(|i| protocols[i].step_2(&states_step1[i], &messages_step1)).collect::<Vec<_>>();
 
-        // check all successful
+        // check step 2 successful
         (0..n).for_each(|i| assert!(messages_step2[i].is_ok()));
         // unwrap and split
         let messages_step2 = split_by_receiver(&messages_step2.iter().map(|m| m.as_ref().unwrap().clone()).flatten().collect::<Vec<_>>());
@@ -301,18 +304,21 @@ mod tests {
         // step 3
         let result = (0..n).map(|i| protocols[i].step_3(&states_step1[i], &messages_step1, &messages_step2[i])).collect::<Vec<_>>();
 
-        // Check all successful
+        // Check step 3 successful
         (0..n).for_each(|i| assert!(result[i].is_ok()));
         let result = result.iter().map(|r| r.as_ref().unwrap()).collect::<Vec<_>>();
 
-        // Check agreement on the global public key
-        (1..n).for_each(|i| assert_eq!(result[i].gpk, result[0].gpk));
-        // Check the private/public keys are consistent
+        // Check all global public key are equal
+        (1..n).for_each(|i| assert_eq!(result[0].gpk, result[i].gpk));
+        // Check the private/public keys are consistent for each trustee
         (0..n).for_each(|i| (0..l).for_each(|r| assert_eq!(G::basepoint() * &result[i].sk.0[r], result[i].pk[r])));
-    }
 
-    #[test]
-    pub fn test_dkg_full_run() {
-        test_dkg_full_run_aux(3, 2, 2);
+        // Check that the first t secret keys interpolate (at 0) to the secret behind the global public key.
+        let abscissae = (0..t).map(|i| <G as Group>::Scalar::from((i + 1) as u64)).collect::<Vec<_>>(); // i holds the evaluation at i+1, so we use abscissae i+1
+        let lambdas = lagrange_coefficients::<G>(&abscissae);
+        for r in 0..l {
+            let recovered = (0..t).fold(<G as Group>::Scalar::from(0), |acc, i| acc + &(result[i].sk.0[r] * &lambdas[i]));
+            assert_eq!(G::basepoint() * &recovered, result[0].gpk[r]);
+        }
     }
 }
